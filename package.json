@@ -92,7 +92,7 @@
 		"typescript": "6.0.3"
 	},
 	"overrides": {
-		"cross-spawn": "7.1.0",
+		"cross-spawn": "7.1.1",
 		"devalue": "5.9.3",
 		"esbuild": "0.28.2",
 		"undici": "7.30.1",
