@@ -1,27 +1,39 @@
-# Spotify extended quota application
+# Spotify Business Tier application
 
 What to submit to Spotify for Music Gippity, and what the previous rejection
 was about. Keep the answers here in sync with `/privacy`, `/terms` and
 `src/lib/spotify-scopes.ts`; Spotify reads the live app against the form.
 
-## How the process works (as of September 2026)
+## How the process works (as of December 2026)
 
-- Every new app starts in **Development Mode**: five allow-listed users, one
-  client id per developer, Premium accounts only.
-- The dashboard app page has no "apply" button any more. Extended quota is
-  requested through Spotify's Google Form, linked from
-  [Quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes),
-  and only after that form is approved does a *Quota extension Request* tab
-  appear on the app in the dashboard.
-- Since 15 May 2025 the extension is granted **only to organisations**: a
-  legally registered business, a launched service, at least 250 000 monthly
-  active users, and a company email address on the form. Personal and hobby
-  projects stay in Development Mode. Review takes up to six weeks.
+On 8 December 2026 Spotify replaced Development Mode and Extended Quota Access
+with three [access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers):
 
-Music Gippity is a personal project with one Spotify account behind it, so it
-does not meet the organisation and audience criteria today. The steps below
-are what the form needs when it does, or when Spotify reopens the extension
-to individuals.
+- **Personal** (where Development Mode apps now sit): a personal,
+  non-commercial project for the app owner plus up to five users added in
+  User Management. Only the owner needs Premium now, although in-app playback
+  still needs Premium on the listener's own account.
+- **Business** (replaces Extended Quota Access): "registered companies or
+  organizations with a public product". The 250 000 monthly active user
+  minimum is gone. Every applicant goes through Know Your Business (KYB)
+  verification, then an app review against the Developer Terms and Policy.
+  No fee and no review time are published.
+- **Partner**: deep strategic integrations built with Spotify; not relevant.
+
+Apply at [developer.spotify.com/business/apply](https://developer.spotify.com/business/apply):
+pick the app, give the company details for KYB, then describe the integration
+and the scopes it needs. The client id stays the same on approval. Status goes
+*In review*, then *Live* or *Rejected*.
+
+Music Gippity applies under the owner's Japanese sole proprietorship
+(個人事業主). Spotify's pages neither include nor exclude sole proprietors, and
+do not list the KYB documents. Have the 開業届 (business commencement notice,
+with the tax office's receipt) ready, plus the qualified invoice issuer number
+(T + 13 digits) if registered; a sole proprietor has no 法人番号. If KYB
+rejects the sole proprietorship, record the reason here.
+
+The updated Developer Terms and Policy take effect for existing apps on
+7 January 2027. See "Policy points to re-check" below.
 
 ## Why the last application was rejected
 
@@ -128,9 +140,40 @@ applicant's real registered details.
 **Monetisation**: none. The app is free and has no ads, and no Spotify data
 is sold or shared.
 
-**Expected usage / markets**: fill in honestly. The form asks for monthly
-active users and launch markets; the current answer is a handful of
-allow-listed users, which is below the threshold.
+**Expected usage / markets**: fill in honestly. There is no user minimum
+any more; the current answer is a handful of allow-listed users.
+
+**Company details (KYB)**: the sole proprietorship's trade name, address and
+owner, exactly as on the 開業届.
+
+## Policy points to re-check (effective 7 January 2027)
+
+- **III.3** bans creating "an agent or assistant (including any AI agent or
+  AI assistant)", in a sentence that otherwise targets voice and gesture
+  control. Music Gippity is a playlist generator: the model only proposes
+  song names, and nothing touches the listener's Spotify account until they
+  click. Describe it that way in every field, never as an agent or an
+  assistant. The UI calls the model the "AI curator" and nowhere uses the
+  words agent or assistant; keep it so.
+- **III.13** forbids analysing Spotify Content, including "building profiles
+  of users". The known-songs check compares the listener's top, saved and
+  recent tracks in memory and keeps nothing, as the form answer above says.
+  If the reviewer objects, those three scopes and the discovery filter are
+  the part to drop.
+- **III.14 and Terms IV.2.1**: no Spotify Content may train, fine-tune,
+  improve or be ingested by a model. Unchanged in substance, and guarded by
+  `tests/spotify-content-boundary.test.ts`.
+- **Terms IV.3.1** forbids persistent copies, compilations or databases of
+  Spotify Content, and allows only temporary caching of metadata and cover
+  art as the app needs to work. The `songs` table (`src/server/schema.ts`)
+  keeps Spotify's album title, album image URL and year indefinitely. Before
+  applying, store only the Spotify track id (plus the AI's own picks) and
+  fetch the display fields from Spotify when a playlist is shown, or give the
+  cached fields an expiry. The data storage answer above must match.
+- **Terms IV.4** (new) covers AI coding tools: documentation, sample code and
+  API definitions may go into them, other Spotify Content may not, and
+  Spotify may ask which tools were used. Don't paste real Spotify API
+  responses into a coding assistant.
 
 ## Dashboard settings to keep aligned
 
@@ -138,4 +181,4 @@ allow-listed users, which is below the threshold.
   "Turns a short text brief into a private playlist in the user's Spotify account. An AI model proposes song names from the brief only; Spotify then resolves them and creates the playlist. No Spotify content or user data reaches any AI model." (saved 2026-09-23)
 - Website: https://music-gippity.vercel.app
 - Redirect URIs: the production callback plus two Vercel preview callbacks; unchanged.
-- User Management: the allow-listed testers.
+- User Management: the allow-listed testers (Personal tier only).
