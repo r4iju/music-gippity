@@ -182,3 +182,14 @@ owner, exactly as on the 開業届.
 - Website: https://music-gippity.vercel.app
 - Redirect URIs: the production callback plus two Vercel preview callbacks; unchanged.
 - User Management: the allow-listed testers (Personal tier only).
+
+## Eval listener snapshot
+
+`evals/listener.json` was a committed listener snapshot: top, saved and
+recent tracks with their Spotify ids, ISRCs and artists. The eval notes also
+carried a few Spotify track ids and titles Spotify resolved. Both are gone from the tree: evals now read the known
+set live from a signed-in account, hold it in memory and discard it at exit,
+and every eval writes its results without Spotify ids, ISRCs or Spotify
+metadata. Git history still holds the snapshot, from the initial public
+release onwards. Whether to rewrite history to purge it is the owner's
+decision; it is not done.

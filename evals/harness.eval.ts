@@ -7,7 +7,7 @@ import { ENGINE_IDS } from "~/lib/engines";
 import { TEST_SESSION } from "../tests/setup";
 import { CASES } from "./cases";
 import { judgePlaylist } from "./judge";
-import { loadListener } from "./listener";
+import { liveListener } from "./listener";
 import { clientCredentialsToken } from "./live";
 import {
 	type CaseRecord,
@@ -18,6 +18,7 @@ import {
 	renderReport,
 	summaryRow,
 	TABLE_HEADER,
+	withoutSpotifyContent,
 } from "./report";
 import { runCase } from "./runner";
 
@@ -105,12 +106,15 @@ test(
 		};
 		const stem = path.join(RESULTS_DIR, run.startedAt.replace(/[:.]/g, "-"));
 		const save = async () => {
-			await writeFile(`${stem}.json.tmp`, JSON.stringify(run, null, 2));
+			await writeFile(
+				`${stem}.json.tmp`,
+				JSON.stringify(run, withoutSpotifyContent, 2),
+			);
 			await rename(`${stem}.json.tmp`, `${stem}.json`);
 			await writeFile(`${stem}.md`, renderReport(run));
 		};
 		TEST_SESSION.user.accessToken = await clientCredentialsToken();
-		const listener = await loadListener();
+		const listener = await liveListener();
 		print(`Artifacts: ${stem}.{json,md}`);
 		print(TABLE_HEADER);
 		await save();

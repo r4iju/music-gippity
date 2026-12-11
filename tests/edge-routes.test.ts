@@ -15,7 +15,7 @@ import { gatherEvidence } from "~/server/api/evidence";
 import { otherEngine } from "~/server/api/rerank";
 import type { EvalCase } from "../evals/cases";
 import { judgePlaylist } from "../evals/judge";
-import { fixtureListener } from "../evals/listener";
+import { memoryListener } from "../evals/listener";
 import { summaryRow, TABLE_HEADER } from "../evals/report";
 import { readPlaylistLine, runCase } from "../evals/runner";
 import {
@@ -633,13 +633,8 @@ describe("playlist generation core", () => {
 					playlistCriteria: [],
 				},
 				"chatgpt",
-				fixtureListener(
-					{
-						takenAt: "2026-09-19T00:00:00Z",
-						savedTracks: [],
-						topTracks: [],
-						recentTracks: [],
-					},
+				memoryListener(
+					{ savedTracks: [], topTracks: [], recentTracks: [] },
 					"SE",
 				),
 			);
@@ -3557,9 +3552,8 @@ describe("playlist generation core", () => {
 						...playlistBody("gemini"),
 						trackCount: 4,
 					}),
-					fixtureListener(
+					memoryListener(
 						{
-							takenAt: "2026-09-19T00:00:00Z",
 							savedTracks: [
 								{ id: "id-Kavinsky", isrc: null, artists: ["Kavinsky"] },
 							],

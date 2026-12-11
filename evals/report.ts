@@ -29,6 +29,37 @@ export interface EvalRun {
 	records: CaseRecord[];
 }
 
+/**
+ * Fields that hold what Spotify said about a recording, or what the
+ * listener's account says about it.
+ */
+const SPOTIFY_FIELDS = new Set([
+	"songId",
+	"albumImage",
+	"albumTitle",
+	"albumYear",
+	"spotifyRecording",
+	"isrc",
+	"familiarity",
+]);
+
+/**
+ * The `JSON.stringify` replacer for everything an eval writes to disk.
+ * Spotify's Developer Terms allow no persistent copy of Spotify Content, so
+ * a saved run keeps the curator's words and open-database evidence only.
+ */
+export function withoutSpotifyContent(
+	this: unknown,
+	key: string,
+	value: unknown,
+): unknown {
+	if (SPOTIFY_FIELDS.has(key)) return undefined;
+	// A breach read off the recording quotes Spotify's credit or title.
+	if (key === "detail" && (this as { source?: unknown }).source === "spotify")
+		return undefined;
+	return value;
+}
+
 interface PreviousResult {
 	brief: string;
 	engine: string;
@@ -313,7 +344,7 @@ export function renderReport(run: EvalRun): string {
 		}
 		for (const repair of result.vocalRepairs ?? []) {
 			lines.push(
-				`- Replacement ${cell(repair.suggestion.artist)} — ${cell(repair.suggestion.title)}: **${repair.outcome}**${repair.resolved?.spotifyRecording ? ` (resolved: ${cell(repair.resolved.spotifyRecording.title)})` : ""}.`,
+				`- Replacement ${cell(repair.suggestion.artist)} — ${cell(repair.suggestion.title)}: **${repair.outcome}**.`,
 			);
 		}
 		if (result.vocalRepairs?.length) lines.push("");
@@ -335,7 +366,7 @@ export function renderReport(run: EvalRun): string {
 						)
 					: undefined;
 			lines.push(
-				`| ${index + 1} | ${cell(song.artist)} — ${cell(song.title)} | ${song.songId ? `[open](https://open.spotify.com/track/${encodeURIComponent(song.songId)})` : "unresolved"} | ${track?.verdict ?? "not assessed"} | ${cell(track?.reason ?? "Judge incomplete or failed")} |`,
+				`| ${index + 1} | ${cell(song.artist)} — ${cell(song.title)} | ${song.songId ? "yes" : "unresolved"} | ${track?.verdict ?? "not assessed"} | ${cell(track?.reason ?? "Judge incomplete or failed")} |`,
 			);
 		}
 		lines.push("");

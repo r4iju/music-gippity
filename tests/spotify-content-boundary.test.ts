@@ -4,6 +4,13 @@
 // appear, and no engine request may carry any of them.
 import { afterEach, expect, test } from "bun:test";
 import { SPOTIFY_SCOPES } from "~/lib/spotify-scopes";
+import { judgePlaylist } from "../evals/judge";
+import {
+	type EvalRun,
+	renderReport,
+	withoutSpotifyContent,
+} from "../evals/report";
+import { runCase } from "../evals/runner";
 import {
 	artistOf,
 	geminiStream,
@@ -153,10 +160,13 @@ const engine = (prompt: string): string => {
 	return "";
 };
 
-/** A generation that reads the account, resolves, reviews, replaces and reranks. */
-async function generate() {
+/**
+ * Providers for a generation that reads the account, resolves, reviews,
+ * replaces and reranks.
+ */
+function installSentinelProviders() {
 	appSongRows.push({ songId: "ZZAPPSONGID9R", artist: "ZZ-APP-ARTIST-9R" });
-	const fake = installFakeFetch({
+	return installFakeFetch({
 		intent: () =>
 			geminiStream(
 				JSON.stringify({
@@ -208,6 +218,10 @@ async function generate() {
 		recent: () =>
 			Response.json({ items: [{ track: accountTrack("RECENT", "2W") }] }),
 	});
+}
+
+async function generate() {
+	const fake = installSentinelProviders();
 	const lines = await readNdjson(
 		await createPlaylist(
 			post("/api/edge/create-playlist", {
@@ -232,6 +246,14 @@ const promptOf = (request: RecordedRequest): string => {
 	const messages = request.body.messages as { content: string }[] | undefined;
 	return contents?.[0]?.parts[0]?.text ?? messages?.at(-1)?.content ?? "";
 };
+
+const leaksIn = (calls: RecordedRequest[]) =>
+	calls.flatMap((call) => {
+		const text = JSON.stringify(call.body);
+		return SPOTIFY_SENTINELS.filter((sentinel) => text.includes(sentinel)).map(
+			(sentinel) => `${sentinel} in ${promptOf(call).slice(0, 40)}`,
+		);
+	});
 
 afterEach(() => {
 	appSongRows.length = 0;
@@ -293,13 +315,59 @@ test("nothing read from Spotify reaches an engine, while every stage that reads 
 		expect(prompts.some((prompt) => prompt.includes(stage))).toBe(true);
 
 	// And none of them carried anything Spotify said.
-	const leaks = engineCalls.flatMap((call) => {
-		const text = JSON.stringify(call.body);
-		return SPOTIFY_SENTINELS.filter((sentinel) => text.includes(sentinel)).map(
-			(sentinel) => `${sentinel} in ${promptOf(call).slice(0, 40)}`,
-		);
-	});
-	expect(leaks).toEqual([]);
+	expect(leaksIn(engineCalls)).toEqual([]);
+});
+
+test("the eval judge and what an eval saves carry nothing read from Spotify", async () => {
+	const fake = installSentinelProviders();
+	const result = await runCase(
+		{
+			id: "boundary",
+			brief: BRIEF,
+			creativity: "balanced",
+			purpose: "discover",
+			trackCount: 3,
+			trackCriteria: [],
+			playlistCriteria: [],
+		},
+		"gemini",
+	);
+	expect(
+		result.songs.every((s) => String(s.songId).startsWith("ZZSPOTIFYID3K")),
+	).toBe(true);
+	expect(result.vocalRepairs.map((repair) => repair.outcome)).toContain(
+		"accepted",
+	);
+
+	const before = fake.requests.length;
+	const judgment = await judgePlaylist(result, "gemini");
+	const judgeCalls = fake.requests.slice(before).filter(isEngineCall);
+	expect(judgeCalls).toHaveLength(1);
+	expect(leaksIn(judgeCalls)).toEqual([]);
+
+	const run: EvalRun = {
+		schemaVersion: 2,
+		startedAt: "2026-12-11T00:00:00.000Z",
+		source: { revision: "test", dirty: false },
+		selectedCases: ["boundary"],
+		selectedEngines: ["gemini"],
+		judgeEngine: "gemini",
+		complete: true,
+		records: [
+			{
+				caseId: "boundary",
+				engine: "gemini",
+				result,
+				judgment,
+				failures: [],
+				overlap: "n/a",
+			},
+		],
+	};
+	const saved = `${JSON.stringify(run, withoutSpotifyContent, 2)}\n${renderReport(run)}`;
+	expect(
+		SPOTIFY_SENTINELS.filter((sentinel) => saved.includes(sentinel)),
+	).toEqual([]);
 });
 
 test("login asks for the known set only, and the app reads no top artists", async () => {

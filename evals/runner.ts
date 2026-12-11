@@ -104,8 +104,9 @@ export const readPlaylistLine = (line: string) => {
 };
 
 /**
- * Runs one case through the playlist handler. A live eval passes the fixture
- * listener, since its token cannot read an account; a test leaves the
+ * Runs one case through the playlist handler. A live eval passes the
+ * listener it read from a signed-in account, since the eval's own token
+ * cannot read one; a test leaves the
  * session's fakes in place. `swapCandidates` replaces the candidates the
  * curator is offered, for the candidate-swap eval.
  */
