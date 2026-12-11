@@ -1,9 +1,8 @@
 -- Drafts and generation state stored before they kept only Spotify ids. A
 -- row is rewritten only when one of its songs holds a Spotify field, an ISRC
--- or familiarity, so a second run finds nothing to change. Each song keeps
--- only the persisted song shape's fields (src/lib/persisted-song.ts), in the
--- form the code before it also reads, in case a release rolls back: an absent
--- field is left out rather than null, and the resolution keeps a null ISRC.
+-- or familiarity, so a second run finds nothing to change. Each song is then
+-- written as the persisted song shape writes it (src/lib/persisted-song.ts):
+-- an empty field left out rather than null, and a resolution with a null ISRC.
 UPDATE `playlist_draft`
 SET `contents` = json_set(`contents`, '$.songs', (
 	SELECT json_group_array(json((
@@ -30,7 +29,7 @@ SET `contents` = json_set(`contents`, '$.songs', (
 			'reason', `song`.`value` -> '$.reason',
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
-		WHERE `field`.`type` <> 'null' OR `field`.`key` = 'songId'
+		WHERE `field`.`type` <> 'null'
 	)) ORDER BY `song`.`key`)
 	FROM json_each(`playlist_draft`.`contents`, '$.songs') AS `song`
 ))
@@ -70,7 +69,7 @@ SET `state` = json_set(`state`, '$.songs', (
 			'reason', `song`.`value` -> '$.reason',
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
-		WHERE `field`.`type` <> 'null' OR `field`.`key` = 'songId'
+		WHERE `field`.`type` <> 'null'
 	)) ORDER BY `song`.`key`)
 	FROM json_each(`playlist_generation`.`state`, '$.songs') AS `song`
 ))
