@@ -3,13 +3,14 @@
 -- or familiarity, so a second run finds nothing to change. Each song is then
 -- written as the persisted song shape writes it (src/lib/persisted-song.ts):
 -- an empty field left out rather than null, and a resolution with a null ISRC.
+-- json_each walks songs and fields in document order, so the aggregates keep
+-- it without ORDER BY, which Turso's parser rejects inside an aggregate.
 UPDATE `playlist_draft`
 SET `contents` = json_set(`contents`, '$.songs', (
 	SELECT json_group_array(json((
 		SELECT json_group_object(
 			`field`.`key`,
 			CASE WHEN `field`.`type` IN ('object', 'array') THEN json(`field`.`value`) ELSE `field`.`value` END
-			ORDER BY `field`.`id`
 		)
 		FROM json_each(json_object(
 			'id', `song`.`value` -> '$.id',
@@ -30,7 +31,7 @@ SET `contents` = json_set(`contents`, '$.songs', (
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
 		WHERE `field`.`type` <> 'null'
-	)) ORDER BY `song`.`key`)
+	)))
 	FROM json_each(`playlist_draft`.`contents`, '$.songs') AS `song`
 ))
 WHERE EXISTS (
@@ -49,7 +50,6 @@ SET `state` = json_set(`state`, '$.songs', (
 		SELECT json_group_object(
 			`field`.`key`,
 			CASE WHEN `field`.`type` IN ('object', 'array') THEN json(`field`.`value`) ELSE `field`.`value` END
-			ORDER BY `field`.`id`
 		)
 		FROM json_each(json_object(
 			'id', `song`.`value` -> '$.id',
@@ -70,7 +70,7 @@ SET `state` = json_set(`state`, '$.songs', (
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
 		WHERE `field`.`type` <> 'null'
-	)) ORDER BY `song`.`key`)
+	)))
 	FROM json_each(`playlist_generation`.`state`, '$.songs') AS `song`
 ))
 WHERE EXISTS (
