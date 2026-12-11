@@ -322,3 +322,180 @@ test("login asks for the known set only, and the app reads no top artists", asyn
 	expect(paths).toContain("/v1/me/player/recently-played");
 	expect(paths).not.toContain("/v1/me/top/artists");
 });
+
+// Saved playlists: only ids from Spotify are stored, and opening one fetches
+// Spotify's current details instead of reading a stored copy.
+
+/** What Spotify says about each recording now, long after the playlist was made. */
+const CURRENT_DETAILS_SENTINELS = [
+	"ZZ-CURRENT-TITLE-8T",
+	"ZZ-CURRENT-ARTIST-8T",
+	"ZZ-CURRENT-ALBUM-8T",
+	"ZZCURRENTALBUMID8T",
+	"ZZCURRENTIMAGE8T",
+] as const;
+
+/** The id Spotify gave the playlist when the listener exported it. */
+const EXPORTED_PLAYLIST_ID = "ZZEXPORTEDID6P";
+
+/** The only Spotify content a stored row may hold: an id, in its own column. */
+const STORED_IDS: Record<string, string> = {
+	"song.song_id": "ZZSPOTIFYID3K",
+	"playlist.spotify_playlist_id": EXPORTED_PLAYLIST_ID,
+};
+
+/** A database built from every migration, behind the playlist router. */
+async function savedPlaylistDatabase() {
+	const { createClient } = await import("@libsql/client");
+	const { drizzle } = await import("drizzle-orm/libsql");
+	const op = await import("drizzle-orm");
+	const schema = await import("~/server/schema");
+	const { playlistRouter } = await import("~/server/api/routers/playlist");
+	const { createCallerFactory } = await import("~/server/api/trpc");
+	const { TEST_SESSION } = await import("./setup");
+	const client = createClient({ url: "file::memory:" });
+	const journal = (await Bun.file("migrations/meta/_journal.json").json()) as {
+		entries: { tag: string }[];
+	};
+	for (const { tag } of journal.entries)
+		await client.executeMultiple(
+			await Bun.file(`migrations/${tag}.sql`).text(),
+		);
+	await client.execute({
+		sql: "INSERT INTO user (id) VALUES (?)",
+		args: [TEST_SESSION.user.id],
+	});
+	const caller = createCallerFactory(playlistRouter)({
+		session: TEST_SESSION as never,
+		drizzle: drizzle(client, { schema }),
+		schema,
+		op,
+	});
+	return { client, caller };
+}
+
+/** Every sentinel any stored row holds, outside the id columns that may hold one. */
+async function storedSentinels(client: import("@libsql/client").Client) {
+	const tables = await client.execute(
+		"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+	);
+	const found: string[] = [];
+	for (const { name } of tables.rows) {
+		const { rows, columns } = await client.execute(`SELECT * FROM "${name}"`);
+		for (const row of rows)
+			for (const column of columns) {
+				const value = String(row[column] ?? "");
+				for (const sentinel of [
+					...SPOTIFY_SENTINELS,
+					...CURRENT_DETAILS_SENTINELS,
+					EXPORTED_PLAYLIST_ID,
+				])
+					if (
+						value.includes(sentinel) &&
+						STORED_IDS[`${name}.${column}`] !== sentinel
+					)
+						found.push(`${sentinel} in ${name}.${column}`);
+			}
+	}
+	return found;
+}
+
+/** Spotify's answer today for a recording the playlist holds. */
+const currentTrack = (id: string) => ({
+	id,
+	name: "ZZ-CURRENT-TITLE-8T",
+	artists: [{ name: "ZZ-CURRENT-ARTIST-8T" }],
+	album: {
+		id: "ZZCURRENTALBUMID8T",
+		name: "ZZ-CURRENT-ALBUM-8T",
+		images: [{ url: "https://i.scdn.co/image/ZZCURRENTIMAGE8T" }],
+	},
+});
+
+test("a saved playlist stores only Spotify ids and opens with Spotify's current details", async () => {
+	const { startGeneration, emptyDraft, applyGenerationLine } = await import(
+		"~/lib/playlist-generation"
+	);
+	const { PlaylistLineSchema } = await import("~/lib/playlist-stream");
+	const { lines } = await generate();
+	// The wizard's draft, as the stream built it, is what the listener saves.
+	let draft = startGeneration(
+		emptyDraft(),
+		{ prompt: BRIEF, trackCount: 3, engine: "gemini", purpose: "discover" },
+		"run",
+	);
+	for (const line of lines)
+		draft = applyGenerationLine(draft, "run", PlaylistLineSchema.parse(line));
+	expect(draft.songs.map((song) => song.albumTitle)).toContain(
+		"ZZ-SPOTIFY-ALBUM-3K",
+	);
+
+	const { client, caller } = await savedPlaylistDatabase();
+	try {
+		await caller.saveForLater({
+			id: draft.id,
+			name: draft.name,
+			description: draft.description,
+			prompt: BRIEF,
+			isExported: true,
+			spotifyPlaylistId: EXPORTED_PLAYLIST_ID,
+			selectedMood: "",
+			selectedGenres: [],
+			selectedArtists: [],
+			recommendations: [],
+			ignoredArtists: [],
+			selectedTrackCount: 3,
+			selectedEngine: "gemini",
+			intent: draft.intent ?? null,
+			purpose: draft.purpose ?? null,
+			songs: draft.songs,
+		});
+		expect(await storedSentinels(client)).toEqual([]);
+
+		// One recording Spotify no longer returns; the rest as Spotify has them now.
+		const [gone = "", ...kept] = draft.songs.map((song) => String(song.songId));
+		const fake = installFakeFetch({
+			tracks: (ids) =>
+				Response.json({
+					tracks: ids.map((id) => (id === gone ? null : currentTrack(id))),
+				}),
+		});
+		const [saved] = await caller.getPlaylists();
+		expect(saved?.spotifyPlaylistId).toBe(EXPORTED_PLAYLIST_ID);
+		const slots = saved?.songs.sort((a, b) => a.order - b.order) ?? [];
+		// The curator's words and the app's own findings, never Spotify's.
+		expect(
+			slots.map((song) => [
+				song.artist,
+				song.title,
+				song.origin,
+				song.resolution?.tier,
+				song.reason,
+			]),
+		).toEqual([
+			["Artist E", "Song E", "repair", "fuzzy", "Artist E fits"],
+			["Artist B", "Song B", "pick", "fuzzy", "Artist B fits"],
+			["Artist D", "Song D", "replacement", "fuzzy", "Artist D fits"],
+		]);
+		const { tracks } = await caller.trackDetails({
+			ids: slots.flatMap((song) => song.songId ?? []),
+		});
+		expect(tracks[gone]).toBeNull();
+		for (const id of kept)
+			expect(tracks[id]).toEqual({
+				title: "ZZ-CURRENT-TITLE-8T",
+				artists: ["ZZ-CURRENT-ARTIST-8T"],
+				album: {
+					id: "ZZCURRENTALBUMID8T",
+					name: "ZZ-CURRENT-ALBUM-8T",
+					image: "https://i.scdn.co/image/ZZCURRENTIMAGE8T",
+				},
+			});
+		const lookups = fake.requests.map((request) => new URL(request.url));
+		expect(lookups.map((url) => url.pathname)).toEqual(["/v1/tracks"]);
+		expect(lookups[0]?.searchParams.get("market")).toBe("from_token");
+		expect(await storedSentinels(client)).toEqual([]);
+	} finally {
+		client.close();
+	}
+});

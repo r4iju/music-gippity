@@ -81,7 +81,7 @@ _Avoid_: source, provenance
 ### Resolving
 
 **Recording**:
-A specific Spotify track that a pick resolved to, identified by Spotify ID and ISRC.
+A specific Spotify track that a pick resolved to, identified by Spotify ID and ISRC. A saved slot keeps only the recording's Spotify ID; its title, artists, album and cover art are fetched from Spotify each time it is shown.
 _Avoid_: song, track (when identity matters), match
 
 **Resolution**:

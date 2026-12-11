@@ -8,6 +8,7 @@ import {
 	type SearchHit,
 	UNRESOLVED,
 } from "~/lib/resolution";
+import type { TrackDetails } from "~/lib/spotify-details";
 import {
 	RateLimitGate,
 	SpotifyApiError,
@@ -352,6 +353,63 @@ export const findSpotifyTrack = async ({
 			: {}),
 	};
 };
+
+// Get Several Tracks' documented limit has varied between 50 and 100 ids;
+// 50 fits either.
+const TRACKS_PER_REQUEST = 50;
+
+/**
+ * Spotify's current details for each recording id, in the listener's
+ * market; null for one Spotify no longer returns or that does not play
+ * there. Spotify's Developer Terms allow no stored copy, so callers keep the
+ * answer only in memory or the client's query cache; repeated ids in one
+ * call are looked up once.
+ */
+export async function getTrackDetails(
+	ids: string[],
+	token: string,
+): Promise<Record<string, TrackDetails | null>> {
+	const unique = [...new Set(ids)];
+	const batches = Array.from(
+		{ length: Math.ceil(unique.length / TRACKS_PER_REQUEST) },
+		(_, index) =>
+			unique.slice(
+				index * TRACKS_PER_REQUEST,
+				(index + 1) * TRACKS_PER_REQUEST,
+			),
+	);
+	const answers = await Promise.all(
+		batches.map((batch) =>
+			spotifyApi<{ tracks: (Track | null)[] }>(
+				`/tracks?ids=${batch.map(encodeURIComponent).join(",")}&market=${TOKEN_MARKET}`,
+				token,
+			),
+		),
+	);
+	// Spotify answers in request order, and a relinked recording carries
+	// another id, so answers are matched by position.
+	return Object.fromEntries(
+		batches.flatMap((batch, index) =>
+			batch.map((id, position) => {
+				const track = answers[index]?.body.tracks[position];
+				return [
+					id,
+					track && track.is_playable !== false
+						? {
+								title: track.name,
+								artists: track.artists.map((artist) => artist.name),
+								album: {
+									id: track.album.id,
+									name: track.album.name,
+									image: track.album.images[0]?.url ?? null,
+								},
+							}
+						: null,
+				];
+			}),
+		),
+	);
+}
 
 interface CreatePlaylistProps {
 	name: string;

@@ -11,8 +11,10 @@ import {
 	DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import type { NotFoundSong, Song } from "~/contexts/playlist-provider";
+import type { SpotifyDetails } from "~/lib/spotify-details";
 import { KnownMarker } from "./known-marker";
 import { SongReason } from "./song-reason";
+import { SpotifyAvailability } from "./spotify-availability";
 
 type Props = {
 	song: Song | NotFoundSong;
@@ -21,6 +23,11 @@ type Props = {
 	onDelete: () => void;
 	onReplace: () => void;
 	editable?: boolean;
+	/**
+	 * Spotify's current details, for a row whose recording is known by id
+	 * alone; absent while a generation still holds what Spotify returned.
+	 */
+	details?: SpotifyDetails;
 };
 
 export default function SongPreview({
@@ -29,12 +36,24 @@ export default function SongPreview({
 	onDelete,
 	onReplace,
 	editable = true,
+	details,
 }: Props) {
 	const [isReplacing, setIsReplacing] = useState(false);
 	const resolved = "songId" in song ? song : undefined;
-	const trackId = resolved?.songId ?? undefined;
-	const albumId = resolved?.spotifyRecording?.albumId;
-	const subject = `${song.title} by ${song.artist}`;
+	const live = details?.state === "live" ? details.track : undefined;
+	// A recording Spotify no longer returns is treated like an unresolved slot.
+	const trackId =
+		details?.state === "gone" ? undefined : (resolved?.songId ?? undefined);
+	const album = details
+		? { id: live?.album.id, image: live?.album.image, name: live?.album.name }
+		: {
+				id: resolved?.spotifyRecording?.albumId,
+				image: resolved?.albumImage,
+				name: resolved?.albumTitle,
+			};
+	const title = live?.title ?? song.title;
+	const artist = live?.artists.length ? live.artists.join(", ") : song.artist;
+	const subject = `${title} by ${artist}`;
 
 	const handleReplace = async () => {
 		setIsReplacing(true);
@@ -68,13 +87,13 @@ export default function SongPreview({
 			</div>
 
 			<AlbumPreview
-				loading={!resolved}
+				loading={!resolved || details?.state === "loading"}
 				size={12}
-				albumImageUrl={resolved?.albumImage ?? null}
-				albumTitle={resolved?.albumTitle ?? null}
+				albumImageUrl={album.image ?? null}
+				albumTitle={album.name ?? null}
 				spotifyLink={
-					albumId
-						? { kind: "album", id: albumId, subject }
+					album.id
+						? { kind: "album", id: album.id, subject }
 						: trackId
 							? { kind: "track", id: trackId, subject }
 							: undefined
@@ -84,13 +103,14 @@ export default function SongPreview({
 			<div className="flex min-w-0 flex-col">
 				<div className="flex min-w-0 items-center gap-2">
 					<span className="text-foreground truncate text-[15px] font-medium leading-6">
-						{song.title}
+						{title}
 					</span>
 					<KnownMarker familiarity={resolved?.familiarity} />
 				</div>
 				<span className="text-muted-foreground truncate text-sm leading-5">
-					{song.artist}
+					{artist}
 				</span>
+				<SpotifyAvailability details={details} />
 				<SongReason reason={resolved?.reason} />
 			</div>
 

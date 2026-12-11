@@ -33,6 +33,8 @@ import {
 	RecommendationsProvider,
 	useRecommendations,
 } from "~/contexts/use-recommendations";
+import { useTrackDetails } from "~/hooks/use-track-details";
+import { coverIds, fromPersistedSong } from "~/lib/persisted-song";
 import { cn } from "~/lib/utils";
 import { api } from "~/trpc/react";
 import type { RouterOutputs } from "~/trpc/shared";
@@ -49,6 +51,9 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 	const [displayedPlaylists, setDisplayedPlaylists] =
 		useState(initialPlaylists);
 	const { open } = useSnackbar();
+	const covers = useTrackDetails(
+		displayedPlaylists.flatMap((playlist) => coverIds(playlist.songs)),
+	);
 
 	const { mutate: deletePlaylist } = api.playlist.deletePlaylist.useMutation({
 		onMutate: (playlist) => {
@@ -79,6 +84,26 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 	return (
 		<PromptBuilderProvider>
 			<RecommendationsProvider>
+				{covers.failed && (
+					<p
+						role="status"
+						className="text-muted-foreground flex flex-wrap items-center justify-center gap-x-3 px-4 text-center text-sm"
+					>
+						{covers.lapsed
+							? "Your Spotify sign-in has lapsed, so covers from Spotify could not load."
+							: "Covers from Spotify could not load right now."}
+						<Button
+							variant="link"
+							size="sm"
+							className="h-auto p-0"
+							disabled={covers.retrying}
+							onClick={covers.retry}
+						>
+							{covers.retrying && <Loader2 className="animate-spin" />}
+							Retry
+						</Button>
+					</p>
+				)}
 				<Carousel
 					id="carousel-container"
 					className="relative mx-auto my-4 w-full max-w-[75vw] sm:my-16"
@@ -145,14 +170,25 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 																transition: "opacity 0.3s",
 															}}
 														>
-															{playlist.songs
-																.filter((song) => song.albumImage)
-																.slice(0, 4)
-																.map((song, index) => (
+															{coverIds(playlist.songs)
+																.flatMap((id) => {
+																	const details = covers.detailsFor(id);
+																	return details.state === "live" &&
+																		details.track.album.image
+																		? [
+																				{
+																					id,
+																					image: details.track.album.image,
+																					album: details.track.album.name,
+																				},
+																			]
+																		: [];
+																})
+																.map((cover, index) => (
 																	<Image
-																		key={song.id}
-																		src={song.albumImage ?? ""}
-																		alt={song.title}
+																		key={cover.id}
+																		src={cover.image}
+																		alt={cover.album}
 																		width={200}
 																		height={200}
 																		className={cn(
@@ -323,6 +359,9 @@ function ActionsDropdown({
 	const handleLoad = () => {
 		setCachedPlaylist({
 			...playlist,
+			songs: playlist.songs
+				.map(fromPersistedSong)
+				.sort((a, b) => a.order - b.order),
 			purpose: playlist.purpose ?? undefined,
 			spotifyPlaylistId: playlist.spotifyPlaylistId ?? undefined,
 			isLoading: false,

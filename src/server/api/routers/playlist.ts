@@ -2,13 +2,16 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { ENGINE_IDS } from "~/lib/engines";
 import { IntentSchema } from "~/lib/intent";
+import { PersistedSongSchema } from "~/lib/persisted-song";
 import { PURPOSES } from "~/lib/purpose";
 import {
 	addTracksToPlaylist,
 	createSpotifyPlaylist,
 	findSpotifyTrack,
+	getTrackDetails,
 	pauseTrack,
 	playTrack,
+	SpotifyApiError,
 } from "~/server/api/spotify";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { logger } from "~/utils";
@@ -123,6 +126,32 @@ export const playlistRouter = createTRPCRouter({
 			return playlists;
 		}),
 
+	/**
+	 * Spotify's current details for the recordings a playlist view shows,
+	 * fetched with the listener's token each time it asks.
+	 */
+	trackDetails: protectedProcedure
+		.input(z.object({ ids: z.array(z.string().min(1)).max(100) }))
+		.query(async ({ input, ctx }) => {
+			try {
+				return {
+					tracks: await getTrackDetails(
+						input.ids,
+						ctx.session.user.accessToken,
+					),
+				};
+			} catch (error) {
+				const lapsed = error instanceof SpotifyApiError && error.status === 401;
+				throw new TRPCError({
+					code: lapsed ? "UNAUTHORIZED" : "SERVICE_UNAVAILABLE",
+					message: lapsed
+						? "Your Spotify sign-in has lapsed."
+						: "Spotify is not answering right now.",
+					cause: error,
+				});
+			}
+		}),
+
 	deletePlaylist: protectedProcedure
 		.input(z.object({ id: z.string() }))
 		.mutation(async ({ input, ctx }) => {
@@ -159,18 +188,7 @@ export const playlistRouter = createTRPCRouter({
 				selectedEngine: z.enum(ENGINE_IDS),
 				intent: IntentSchema.nullable().default(null),
 				purpose: z.enum(PURPOSES).nullable().default(null),
-				songs: z.array(
-					z.object({
-						id: z.string(),
-						songId: z.string().optional().nullable(),
-						artist: z.string(),
-						title: z.string(),
-						albumTitle: z.string().optional().nullable(),
-						albumImage: z.string().optional().nullable(),
-						albumYear: z.number().optional().nullable(),
-						order: z.number(),
-					}), // ts maging to check if this satisfies Song type
-				),
+				songs: z.array(PersistedSongSchema).max(100),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -205,16 +223,9 @@ export const playlistRouter = createTRPCRouter({
 					message: "Playlist ID not generated?",
 				});
 			}
-			await ctx.drizzle.insert(ctx.schema.songs).values(
-				input.songs.map((song) => ({
-					...song,
-					// all optional values shall be null
-					songId: song.songId ?? null,
-					albumImage: song.albumImage ?? null,
-					albumYear: song.albumYear ?? null,
-					playlistId: playlistId,
-				})),
-			);
+			await ctx.drizzle
+				.insert(ctx.schema.songs)
+				.values(input.songs.map((song) => ({ ...song, playlistId })));
 			logger.info("Playlist marked as saved for later:", input.name);
 			return { success: true };
 		}),
