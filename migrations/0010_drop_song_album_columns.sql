@@ -4,13 +4,14 @@ ALTER TABLE `song` DROP COLUMN `album_year`;
 --> statement-breakpoint
 -- 0009 again, for what code from before story 8 stored while the release
 -- that brought 0009 was still deploying or had rolled back.
+-- Like 0009, it relies on json_each order: Turso rejects ORDER BY inside an
+-- aggregate.
 UPDATE `playlist_draft`
 SET `contents` = json_set(`contents`, '$.songs', (
 	SELECT json_group_array(json((
 		SELECT json_group_object(
 			`field`.`key`,
 			CASE WHEN `field`.`type` IN ('object', 'array') THEN json(`field`.`value`) ELSE `field`.`value` END
-			ORDER BY `field`.`id`
 		)
 		FROM json_each(json_object(
 			'id', `song`.`value` -> '$.id',
@@ -31,7 +32,7 @@ SET `contents` = json_set(`contents`, '$.songs', (
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
 		WHERE `field`.`type` <> 'null'
-	)) ORDER BY `song`.`key`)
+	)))
 	FROM json_each(`playlist_draft`.`contents`, '$.songs') AS `song`
 ))
 WHERE EXISTS (
@@ -50,7 +51,6 @@ SET `state` = json_set(`state`, '$.songs', (
 		SELECT json_group_object(
 			`field`.`key`,
 			CASE WHEN `field`.`type` IN ('object', 'array') THEN json(`field`.`value`) ELSE `field`.`value` END
-			ORDER BY `field`.`id`
 		)
 		FROM json_each(json_object(
 			'id', `song`.`value` -> '$.id',
@@ -71,7 +71,7 @@ SET `state` = json_set(`state`, '$.songs', (
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
 		WHERE `field`.`type` <> 'null'
-	)) ORDER BY `song`.`key`)
+	)))
 	FROM json_each(`playlist_generation`.`state`, '$.songs') AS `song`
 ))
 WHERE EXISTS (
