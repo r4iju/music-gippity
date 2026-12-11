@@ -354,61 +354,94 @@ export const findSpotifyTrack = async ({
 	};
 };
 
-// Get Several Tracks' documented limit has varied between 50 and 100 ids;
-// 50 fits either.
-const TRACKS_PER_REQUEST = 50;
+function trackDetails(track: Track): TrackDetails | null {
+	if (track.is_playable === false) return null;
+	return {
+		title: track.name,
+		artists: track.artists.map((artist) => artist.name),
+		album: {
+			id: track.album.id,
+			name: track.album.name,
+			image: track.album.images[0]?.url ?? null,
+		},
+	};
+}
 
 /**
- * Spotify's current details for each recording id, in the listener's
- * market; null for one Spotify no longer returns or that does not play
- * there. Spotify's Developer Terms allow no stored copy, so callers keep the
- * answer only in memory or the client's query cache; repeated ids in one
- * call are looked up once.
+ * Spotify's current details for one recording in the listener's market; null
+ * when Spotify no longer returns it or it does not play there. Spotify's
+ * Developer Terms allow no stored copy, so callers keep the answer only in
+ * memory or the client's query cache.
  */
-export async function getTrackDetails(
-	ids: string[],
+export async function getTrack(
+	id: string,
+	token: string,
+): Promise<TrackDetails | null> {
+	try {
+		const { body } = await spotifyApi<Track>(
+			`/tracks/${encodeURIComponent(id)}?market=${TOKEN_MARKET}`,
+			token,
+		);
+		return trackDetails(body);
+	} catch (error) {
+		if (
+			error instanceof SpotifyApiError &&
+			(error.status === 404 || error.status === 400)
+		)
+			return null;
+		throw error;
+	}
+}
+
+// Spotify's documented maximum page size.
+const PLAYLIST_ITEMS_PER_PAGE = 100;
+// A saved playlist holds at most 100 songs; the second page covers tracks the
+// listener added in Spotify, and any slot past it falls back to Get Track.
+const PLAYLIST_ITEM_PAGES = 2;
+
+type PlaylistTrack = Track & { linked_from?: { id: string } };
+
+interface PlaylistItemsPage {
+	items: { item?: PlaylistTrack | null; track?: PlaylistTrack | null }[];
+	next: string | null;
+}
+
+/**
+ * Spotify's current details for the recordings in one of the listener's
+ * playlists, by recording id, read from the playlist's items. A recording
+ * that no longer plays maps to null; one the listener took out of the
+ * playlist in Spotify is absent, as is every recording of a playlist that is
+ * no longer there.
+ */
+export async function getPlaylistTrackDetails(
+	playlistId: string,
 	token: string,
 ): Promise<Record<string, TrackDetails | null>> {
-	const unique = [...new Set(ids)];
-	const batches = Array.from(
-		{ length: Math.ceil(unique.length / TRACKS_PER_REQUEST) },
-		(_, index) =>
-			unique.slice(
-				index * TRACKS_PER_REQUEST,
-				(index + 1) * TRACKS_PER_REQUEST,
-			),
-	);
-	const answers = await Promise.all(
-		batches.map((batch) =>
-			spotifyApi<{ tracks: (Track | null)[] }>(
-				`/tracks?ids=${batch.map(encodeURIComponent).join(",")}&market=${TOKEN_MARKET}`,
+	const details: Record<string, TrackDetails | null> = {};
+	for (let page = 0; page < PLAYLIST_ITEM_PAGES; page++) {
+		let answer: PlaylistItemsPage;
+		try {
+			({ body: answer } = await spotifyApi<PlaylistItemsPage>(
+				`/playlists/${encodeURIComponent(playlistId)}/items?limit=${PLAYLIST_ITEMS_PER_PAGE}&offset=${page * PLAYLIST_ITEMS_PER_PAGE}&market=${TOKEN_MARKET}`,
 				token,
-			),
-		),
-	);
-	// Spotify answers in request order, and a relinked recording carries
-	// another id, so answers are matched by position.
-	return Object.fromEntries(
-		batches.flatMap((batch, index) =>
-			batch.map((id, position) => {
-				const track = answers[index]?.body.tracks[position];
-				return [
-					id,
-					track && track.is_playable !== false
-						? {
-								title: track.name,
-								artists: track.artists.map((artist) => artist.name),
-								album: {
-									id: track.album.id,
-									name: track.album.name,
-									image: track.album.images[0]?.url ?? null,
-								},
-							}
-						: null,
-				];
-			}),
-		),
-	);
+			));
+		} catch (error) {
+			if (error instanceof SpotifyApiError && error.status === 404)
+				return details;
+			throw error;
+		}
+		for (const entry of answer.items) {
+			// `track` is the field's deprecated former name.
+			const track = entry.item ?? entry.track;
+			if (track?.type !== "track" || track.is_local || !track.id) continue;
+			const found = trackDetails(track);
+			details[track.id] = found;
+			// A relinked recording answers under another id than the one saved.
+			if (track.linked_from?.id) details[track.linked_from.id] = found;
+		}
+		if (!answer.next) break;
+	}
+	return details;
 }
 
 interface CreatePlaylistProps {

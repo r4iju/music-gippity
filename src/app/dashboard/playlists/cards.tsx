@@ -33,6 +33,7 @@ import {
 	RecommendationsProvider,
 	useRecommendations,
 } from "~/contexts/use-recommendations";
+import { useSeenOnScreen } from "~/hooks/use-seen-on-screen";
 import { useTrackDetails } from "~/hooks/use-track-details";
 import { coverIds, fromPersistedSong } from "~/lib/persisted-song";
 import { cn } from "~/lib/utils";
@@ -51,8 +52,15 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 	const [displayedPlaylists, setDisplayedPlaylists] =
 		useState(initialPlaylists);
 	const { open } = useSnackbar();
+	// Only the covers of cards near the screen are looked up; an exported
+	// playlist's own items answer for its covers.
+	const { seen, watch } = useSeenOnScreen();
 	const covers = useTrackDetails(
-		displayedPlaylists.flatMap((playlist) => coverIds(playlist.songs)),
+		displayedPlaylists.map((playlist) => ({
+			playlistId: playlist.isExported ? playlist.spotifyPlaylistId : null,
+			ids: coverIds(playlist.songs),
+		})),
+		seen,
 	);
 
 	const { mutate: deletePlaylist } = api.playlist.deletePlaylist.useMutation({
@@ -164,6 +172,7 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 														{/* Front of the card */}
 														<div
 															id={`front-${playlist.id}`}
+															ref={watch(coverIds(playlist.songs))}
 															className="relative grid size-full grid-cols-2 gap-0"
 															style={{
 																opacity: isFront.includes(playlist.id) ? 0 : 1,
@@ -228,6 +237,7 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 																		<ActionsDropdown
 																			playlist={playlist}
 																			deletePlaylist={deletePlaylist}
+																			isGone={covers.knownGone}
 																			onExported={(spotifyPlaylistId) =>
 																				setDisplayedPlaylists((prev) =>
 																					prev.map((p) =>
@@ -313,12 +323,15 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 function ActionsDropdown({
 	playlist,
 	deletePlaylist,
+	isGone,
 	onExported,
 }: {
 	playlist: RouterOutputs["playlist"]["getPlaylists"][number];
 	deletePlaylist: (
 		playlist: RouterOutputs["playlist"]["getPlaylists"][number],
 	) => void;
+	/** Whether Spotify has said it no longer returns the recording. */
+	isGone: (id: string) => boolean;
 	onExported: (spotifyPlaylistId: string) => void;
 }) {
 	const snackbar = useSnackbar();
@@ -387,7 +400,7 @@ function ActionsDropdown({
 			description: playlist.description,
 			songIds: playlist.songs
 				.map((song) => song.songId)
-				.filter((id): id is string => id !== null),
+				.filter((id): id is string => id !== null && !isGone(id)),
 		});
 	};
 

@@ -402,6 +402,7 @@ async function storedSentinels(client: import("@libsql/client").Client) {
 
 /** Spotify's answer today for a recording the playlist holds. */
 const currentTrack = (id: string) => ({
+	type: "track",
 	id,
 	name: "ZZ-CURRENT-TITLE-8T",
 	artists: [{ name: "ZZ-CURRENT-ARTIST-8T" }],
@@ -452,13 +453,22 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 		});
 		expect(await storedSentinels(client)).toEqual([]);
 
-		// One recording Spotify no longer returns; the rest as Spotify has them now.
-		const [gone = "", ...kept] = draft.songs.map((song) => String(song.songId));
+		// In Spotify the first recording no longer plays and the listener took
+		// the last one out of the exported playlist; the rest is as Spotify has
+		// it now.
+		const [gone = "", kept = "", edited = ""] = draft.songs.map((song) =>
+			String(song.songId),
+		);
 		const fake = installFakeFetch({
-			tracks: (ids) =>
+			playlistItems: () =>
 				Response.json({
-					tracks: ids.map((id) => (id === gone ? null : currentTrack(id))),
+					items: [
+						{ item: { ...currentTrack(gone), is_playable: false } },
+						{ item: currentTrack(kept) },
+					],
+					next: null,
 				}),
+			track: (id) => Response.json(currentTrack(id)),
 		});
 		const [saved] = await caller.getPlaylists();
 		expect(saved?.spotifyPlaylistId).toBe(EXPORTED_PLAYLIST_ID);
@@ -477,12 +487,17 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 			["Artist B", "Song B", "pick", "fuzzy", "Artist B fits"],
 			["Artist D", "Song D", "replacement", "fuzzy", "Artist D fits"],
 		]);
-		const { tracks } = await caller.trackDetails({
-			ids: slots.flatMap((song) => song.songId ?? []),
+		const { trackLookups } = await import("~/lib/track-lookup");
+		const ids = slots.flatMap((song) => song.songId ?? []);
+		const { tracks } = await caller.playlistTracks({
+			playlistId: EXPORTED_PLAYLIST_ID,
 		});
+		const lookups = trackLookups({ ids, seen: new Set(ids), items: tracks });
+		expect(lookups).toEqual([edited]);
+		const { track } = await caller.track({ id: edited });
 		expect(tracks[gone]).toBeNull();
-		for (const id of kept)
-			expect(tracks[id]).toEqual({
+		for (const details of [tracks[kept], track])
+			expect(details).toEqual({
 				title: "ZZ-CURRENT-TITLE-8T",
 				artists: ["ZZ-CURRENT-ARTIST-8T"],
 				album: {
@@ -491,9 +506,13 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 					image: "https://i.scdn.co/image/ZZCURRENTIMAGE8T",
 				},
 			});
-		const lookups = fake.requests.map((request) => new URL(request.url));
-		expect(lookups.map((url) => url.pathname)).toEqual(["/v1/tracks"]);
-		expect(lookups[0]?.searchParams.get("market")).toBe("from_token");
+		const requests = fake.requests.map((request) => new URL(request.url));
+		expect(requests.map((url) => url.pathname)).toEqual([
+			`/v1/playlists/${EXPORTED_PLAYLIST_ID}/items`,
+			`/v1/tracks/${edited}`,
+		]);
+		for (const url of requests)
+			expect(url.searchParams.get("market")).toBe("from_token");
 		expect(await storedSentinels(client)).toEqual([]);
 	} finally {
 		client.close();

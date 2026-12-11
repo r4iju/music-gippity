@@ -39,6 +39,7 @@ import { type Song, usePlaylist } from "~/contexts/playlist-provider";
 import { usePromptBuilder } from "~/contexts/prompt-builder-provider";
 import { useOnboarding } from "~/contexts/step-provider";
 import { useRecommendations } from "~/contexts/use-recommendations";
+import { useSeenOnScreen } from "~/hooks/use-seen-on-screen";
 import { useTrackDetails } from "~/hooks/use-track-details";
 import { isGenerating } from "~/lib/generation-snapshot";
 import { PURPOSE } from "~/lib/purpose";
@@ -103,11 +104,19 @@ export default function PlaylistTable() {
 	}, [playlist.description]);
 
 	// A slot known by its Spotify id alone shows Spotify's current details,
-	// fetched for this view; a generation's own songs still carry theirs.
+	// fetched once its row nears the screen; a generation's own songs still
+	// carry theirs.
+	const { seen, watch } = useSeenOnScreen();
 	const spotify = useTrackDetails(
-		playlist.songs.flatMap((song) =>
-			song.songId && !song.spotifyRecording ? [song.songId] : [],
-		),
+		[
+			{
+				playlistId: spotifyPlaylistId,
+				ids: playlist.songs.flatMap((song) =>
+					song.songId && !song.spotifyRecording ? [song.songId] : [],
+				),
+			},
+		],
+		seen,
 	);
 	const detailsOf = (song: Song) =>
 		song.songId && !song.spotifyRecording
@@ -144,7 +153,7 @@ export default function PlaylistTable() {
 			{
 				name: playlist.name,
 				description: playlist.description,
-				songIds: allSongIds,
+				songIds: allSongIds.filter((id) => !spotify.knownGone(id)),
 			},
 			{
 				onSuccess: (created) => {
@@ -522,6 +531,11 @@ export default function PlaylistTable() {
 											}}
 											className="w-full touch-pan-y overflow-hidden"
 											key={song ? song.id : `skeleton-${i}`}
+											ref={
+												song?.songId && !song.spotifyRecording
+													? watch([song.songId])
+													: undefined
+											}
 										>
 											{song && ("songId" in song || !playlist.isLoading) ? (
 												<SongPreview

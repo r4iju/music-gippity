@@ -33,8 +33,10 @@ export interface FakeProviders {
 	topTracks: (range: string) => Response;
 	/** Recently played, GET /v1/me/player/recently-played. */
 	recent: () => Response;
-	/** Get Several Tracks, GET /v1/tracks; by default Spotify returns none of them. */
-	tracks: (ids: string[], market: string | null) => Response;
+	/** Get Track, GET /v1/tracks/{id}; by default Spotify knows no such recording. */
+	track: (id: string, market: string | null) => Response | Promise<Response>;
+	/** Get Playlist Items, GET /v1/playlists/{id}/items; by default there is no such playlist. */
+	playlistItems: (playlistId: string, params: URLSearchParams) => Response;
 	/** Evidence providers receive their lookup key; by default every record is unknown. */
 	musicbrainz: (isrc: string) => Response | Promise<Response>;
 	/** MusicBrainz artist and release searches; by default they find nothing. */
@@ -441,8 +443,8 @@ export function installFakeFetch(
 		library: overrides.library ?? (() => savedTracks([])),
 		topTracks: overrides.topTracks ?? (() => topTracks([])),
 		recent: overrides.recent ?? (() => recentlyPlayed([])),
-		tracks:
-			overrides.tracks ?? ((ids) => json({ tracks: ids.map(() => null) })),
+		track: overrides.track ?? notFound,
+		playlistItems: overrides.playlistItems ?? notFound,
 		musicbrainz: overrides.musicbrainz ?? notFound,
 		musicbrainzSearch:
 			overrides.musicbrainzSearch ??
@@ -501,11 +503,11 @@ export function installFakeFetch(
 			if (pathname === "/v1/me/top/tracks")
 				return fake.topTracks(searchParams.get("time_range") ?? "");
 			if (pathname === "/v1/me/player/recently-played") return fake.recent();
-			if (pathname === "/v1/tracks")
-				return fake.tracks(
-					searchParams.get("ids")?.split(",") ?? [],
-					searchParams.get("market"),
-				);
+			const track = /^\/v1\/tracks\/([^/]+)$/.exec(pathname)?.[1];
+			if (track) return fake.track(track, searchParams.get("market"));
+			const playlist = /^\/v1\/playlists\/([^/]+)\/items$/.exec(pathname)?.[1];
+			if (playlist && (init?.method ?? "GET") === "GET")
+				return fake.playlistItems(playlist, searchParams);
 			return fake.spotify(searchParams.get("q") ?? "");
 		}
 		const { pathname, searchParams } = new URL(url);

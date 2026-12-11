@@ -112,8 +112,10 @@ code shows the app still breaks them in four ways a reviewer can find:
    so that cover art and titles are never stale.
    - 4.1 Opening a saved playlist shows each recording's title, artists, album
      and cover art as Spotify returns them at that moment.
-   - 4.2 A playlist of up to 100 songs loads its Spotify details in a bounded
-     number of requests (batched by Spotify's limit), not one per song.
+   - 4.2 An exported playlist of up to 100 songs loads its Spotify details in
+     at most two playlist-items requests. An unexported one never has more
+     than the bound of single-track requests in flight and requests only the
+     rows the listener can see.
    - 4.3 If Spotify is unavailable or the listener's token has lapsed, the
      playlist still opens: each row shows the curator's artist and title and
      its Spotify link, the missing details are marked as unavailable, and the
@@ -247,9 +249,19 @@ code shows the app still breaks them in four ways a reviewer can find:
   are dropped. Title and artist hold the curator's or listener's words, never
   Spotify's.
 - **Display lookup.** A playlist read joins persisted slots with Spotify's
-  current track details, fetched with the listener's token in Spotify-limit
-  batches and the listener's market. Results may live in the client's query
-  cache and a per-request server cache only. No server-side shared cache.
+  current track details, fetched with the listener's token in the listener's
+  market (`market=from_token`). Spotify removed Get Several Tracks in its
+  February 2026 Web API changes, with no exemption for any tier, so details
+  come from the two reads that remain. An exported playlist reads its own
+  items (Get Playlist Items, 100 per page, Spotify's maximum) and matches
+  them to slots by recording id; a slot the listener took out of the
+  playlist in Spotify falls through to Get Track. Every other slot is
+  fetched with Get Track, one recording per request, only once its row nears
+  the screen, with at most four requests in flight, behind the same
+  rate-limit handling as every Spotify call (Retry-After on 429). A playlist
+  card looks up only the covers it shows, through the same path. Results may
+  live in the client's query cache, keyed by recording id, and a per-request
+  server cache only. No server-side shared cache.
 - **Checkpoints.** Phase outputs keep their shape while a run is active. The
   terminal-state transition replaces Spotify-bearing outputs with their
   persisted form (or deletes them where nothing is needed afterwards) in the

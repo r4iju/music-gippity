@@ -8,13 +8,26 @@ import {
 	addTracksToPlaylist,
 	createSpotifyPlaylist,
 	findSpotifyTrack,
-	getTrackDetails,
+	getPlaylistTrackDetails,
+	getTrack,
 	pauseTrack,
 	playTrack,
 	SpotifyApiError,
 } from "~/server/api/spotify";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { logger } from "~/utils";
+
+// A lapsed sign-in is fixed by signing in again; anything else by retrying.
+function lookupFailure(error: unknown) {
+	const lapsed = error instanceof SpotifyApiError && error.status === 401;
+	return new TRPCError({
+		code: lapsed ? "UNAUTHORIZED" : "SERVICE_UNAVAILABLE",
+		message: lapsed
+			? "Your Spotify sign-in has lapsed."
+			: "Spotify is not answering right now.",
+		cause: error,
+	});
+}
 
 export const playlistRouter = createTRPCRouter({
 	findSpotifySong: protectedProcedure
@@ -127,28 +140,34 @@ export const playlistRouter = createTRPCRouter({
 		}),
 
 	/**
-	 * Spotify's current details for the recordings a playlist view shows,
-	 * fetched with the listener's token each time it asks.
+	 * Spotify's current details for the recordings in one of the listener's
+	 * exported playlists, read from its items with the listener's token.
 	 */
-	trackDetails: protectedProcedure
-		.input(z.object({ ids: z.array(z.string().min(1)).max(100) }))
+	playlistTracks: protectedProcedure
+		.input(z.object({ playlistId: z.string().min(1) }))
 		.query(async ({ input, ctx }) => {
 			try {
 				return {
-					tracks: await getTrackDetails(
-						input.ids,
+					tracks: await getPlaylistTrackDetails(
+						input.playlistId,
 						ctx.session.user.accessToken,
 					),
 				};
 			} catch (error) {
-				const lapsed = error instanceof SpotifyApiError && error.status === 401;
-				throw new TRPCError({
-					code: lapsed ? "UNAUTHORIZED" : "SERVICE_UNAVAILABLE",
-					message: lapsed
-						? "Your Spotify sign-in has lapsed."
-						: "Spotify is not answering right now.",
-					cause: error,
-				});
+				throw lookupFailure(error);
+			}
+		}),
+
+	/** Spotify's current details for one recording, with the listener's token. */
+	track: protectedProcedure
+		.input(z.object({ id: z.string().min(1) }))
+		.query(async ({ input, ctx }) => {
+			try {
+				return {
+					track: await getTrack(input.id, ctx.session.user.accessToken),
+				};
+			} catch (error) {
+				throw lookupFailure(error);
 			}
 		}),
 

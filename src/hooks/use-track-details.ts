@@ -1,49 +1,117 @@
 "use client";
 
-import type { SpotifyDetails } from "~/lib/spotify-details";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
+import type { SpotifyDetails, TrackDetails } from "~/lib/spotify-details";
+import {
+	createLimiter,
+	isLapsed,
+	TRACK_LOOKUPS_IN_FLIGHT,
+	trackLookups,
+} from "~/lib/track-lookup";
 import { api } from "~/trpc/react";
 
-// The lookup procedure's input limit; the server batches further.
-const IDS_PER_QUERY = 100;
+// Shared by every view, so the bound holds however many are mounted.
+const lookUp = createLimiter(TRACK_LOOKUPS_IN_FLIGHT);
+
+const CACHED = {
+	staleTime: 5 * 60_000,
+	refetchOnWindowFocus: false,
+	retry: (failures: number, error: unknown) => failures < 1 && !isLapsed(error),
+};
+
+/** Recordings a view shows, and the exported playlist they sit in, if any. */
+export interface DetailsSource {
+	playlistId?: string | null;
+	ids: string[];
+}
 
 /**
- * Spotify's current details for the given recordings, fetched with the
- * listener's token whenever a view needs them. They live only in the query
- * cache, never in a draft, a saved playlist or browser storage.
+ * Spotify's current details for the recordings on screen, fetched with the
+ * listener's token whenever a view needs them. An exported playlist's items
+ * answer first; any recording they leave out is looked up on its own. The
+ * answers live only in the query cache, never in a draft, a saved playlist or
+ * browser storage.
  */
-export function useTrackDetails(ids: string[]) {
-	const unique = [...new Set(ids)];
-	const chunks = Array.from(
-		{ length: Math.ceil(unique.length / IDS_PER_QUERY) },
-		(_, index) =>
-			unique.slice(index * IDS_PER_QUERY, (index + 1) * IDS_PER_QUERY),
-	);
-	const queries = api.useQueries((t) =>
-		chunks.map((chunk) =>
-			t.playlist.trackDetails(
-				{ ids: chunk },
-				{ staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: 1 },
+export function useTrackDetails(
+	sources: DetailsSource[],
+	seen: ReadonlySet<string>,
+) {
+	const utils = api.useUtils();
+	const queryClient = useQueryClient();
+	const exported = [
+		...new Set(
+			sources.flatMap((source) =>
+				source.playlistId && source.ids.some((id) => seen.has(id))
+					? [source.playlistId]
+					: [],
 			),
 		),
+	];
+	const itemQueries = api.useQueries((t) =>
+		exported.map((playlistId) =>
+			t.playlist.playlistTracks({ playlistId }, CACHED),
+		),
 	);
-	const failed = queries.filter((query) => query.isError);
+	const lookups = [
+		...new Set(
+			sources.flatMap((source) => {
+				const items = source.playlistId
+					? itemQueries[exported.indexOf(source.playlistId)]
+					: undefined;
+				// Wait for the items, which may answer every recording at once.
+				if (items?.isPending) return [];
+				return trackLookups({
+					ids: source.ids,
+					seen,
+					items: items?.data?.tracks,
+				});
+			}),
+		),
+	];
+	const trackQueries = useQueries({
+		queries: lookups.map((id) => ({
+			queryKey: ["spotify-track", id],
+			queryFn: () => lookUp(() => utils.client.playlist.track.query({ id })),
+			...CACHED,
+		})),
+	});
+
+	const fromItems = (id: string) =>
+		itemQueries.find((query) => query.data && id in query.data.tracks)?.data
+			?.tracks[id];
 	const detailsFor = (id: string): SpotifyDetails => {
-		const query = queries[Math.floor(unique.indexOf(id) / IDS_PER_QUERY)];
-		if (!query) return { state: "unavailable" };
+		const listed = fromItems(id);
+		if (listed !== undefined)
+			return listed ? { state: "live", track: listed } : { state: "gone" };
+		const query = trackQueries[lookups.indexOf(id)];
+		if (!query || query.isPending) return { state: "loading" };
 		if (query.isError) return { state: "unavailable" };
-		if (!query.data) return { state: "loading" };
-		const track = query.data.tracks[id];
-		return track ? { state: "live", track } : { state: "gone" };
+		return query.data.track
+			? { state: "live", track: query.data.track }
+			: { state: "gone" };
 	};
+	const errored = [...itemQueries, ...trackQueries].filter(
+		(query) => query.isError,
+	);
 	return {
 		detailsFor,
+		/**
+		 * Whether Spotify has said it no longer returns the recording, here or
+		 * in any other view this session; an id never looked up is not gone.
+		 */
+		knownGone: (id: string) =>
+			detailsFor(id).state === "gone" ||
+			queryClient.getQueryData<{ track: TrackDetails | null }>([
+				"spotify-track",
+				id,
+			])?.track === null,
 		/** Some details could not be fetched; the rows still show the curator's words. */
-		failed: failed.length > 0,
+		failed: trackQueries.some((query) => query.isError),
 		/** Spotify refused the listener's token, so signing in again is the fix. */
-		lapsed: failed.some((query) => query.error?.data?.code === "UNAUTHORIZED"),
+		lapsed: errored.some((query) => isLapsed(query.error)),
 		retry: () => {
-			for (const query of failed) void query.refetch();
+			for (const query of errored) void query.refetch();
 		},
-		retrying: queries.some((query) => query.isFetching),
+		retrying: errored.some((query) => query.isFetching),
 	};
 }
