@@ -2,8 +2,10 @@
 // model. This file holds the line end to end: a full generation runs with a
 // fake Spotify that answers with sentinel strings wherever its content can
 // appear, and no engine request may carry any of them.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import { SPOTIFY_SCOPES } from "~/lib/spotify-scopes";
+import type { GenerationRepository } from "~/server/generation/repository";
+import type { RunRepository } from "~/server/generation/run-repository";
 import { judgePlaylist } from "../evals/judge";
 import {
 	type EvalRun,
@@ -31,6 +33,34 @@ import {
 import { appSongRows } from "./setup";
 
 const { createPlaylist } = await import("~/server/api/create-playlist");
+
+// The durable generation workflows run in-process against a test database,
+// as one worker with a fresh Spotify token.
+const WORKER = "boundary-worker";
+const stores: { runs?: RunRepository; legacy?: GenerationRepository } = {};
+const delegate = <T extends object>(target: () => T | undefined) =>
+	new Proxy({} as T, {
+		get: (_, key) => {
+			const store = target();
+			if (!store) throw new Error("No generation store for this test");
+			const value = Reflect.get(store, key);
+			return typeof value === "function" ? value.bind(store) : value;
+		},
+	});
+mock.module("~/server/generation/store", () => ({
+	generationRuns: delegate(() => stores.runs),
+	generations: delegate(() => stores.legacy),
+}));
+const workflow = await import("workflow");
+mock.module("workflow", () => ({
+	...workflow,
+	getWorkflowMetadata: () => ({ workflowRunId: WORKER }),
+}));
+const token = await import("~/server/spotify-token");
+mock.module("~/server/spotify-token", () => ({
+	...token,
+	getSpotifyToken: async () => ({ accessToken: "spotify-token" }),
+}));
 
 /**
  * Every string the fake Spotify answers with. Each names where Spotify
@@ -487,14 +517,11 @@ const STORED_IDS: Record<string, string> = {
 	"playlist.spotify_playlist_id": EXPORTED_PLAYLIST_ID,
 };
 
-/** A database built from every migration, behind the playlist router. */
-async function savedPlaylistDatabase() {
+/** A database built from every migration, with the test listener signed up. */
+async function migratedDatabase() {
 	const { createClient } = await import("@libsql/client");
 	const { drizzle } = await import("drizzle-orm/libsql");
-	const op = await import("drizzle-orm");
 	const schema = await import("~/server/schema");
-	const { playlistRouter } = await import("~/server/api/routers/playlist");
-	const { createCallerFactory } = await import("~/server/api/trpc");
 	const { TEST_SESSION } = await import("./setup");
 	const client = createClient({ url: "file::memory:" });
 	const journal = (await Bun.file("migrations/meta/_journal.json").json()) as {
@@ -508,9 +535,20 @@ async function savedPlaylistDatabase() {
 		sql: "INSERT INTO user (id) VALUES (?)",
 		args: [TEST_SESSION.user.id],
 	});
+	const db = drizzle(client, { schema });
+	return { client, db, schema };
+}
+
+/** A database built from every migration, behind the playlist router. */
+async function savedPlaylistDatabase() {
+	const op = await import("drizzle-orm");
+	const { playlistRouter } = await import("~/server/api/routers/playlist");
+	const { createCallerFactory } = await import("~/server/api/trpc");
+	const { TEST_SESSION } = await import("./setup");
+	const { client, db, schema } = await migratedDatabase();
 	const caller = createCallerFactory(playlistRouter)({
 		session: TEST_SESSION as never,
-		drizzle: drizzle(client, { schema }),
+		drizzle: db,
 		schema,
 		op,
 	});
@@ -657,6 +695,158 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 		for (const url of requests)
 			expect(url.searchParams.get("market")).toBe("from_token");
 		expect(await storedSentinels(client)).toEqual([]);
+	} finally {
+		client.close();
+	}
+});
+
+// Drafts and generation state: a generation, running or finished, keeps only
+// the Spotify id of each slot's recording, and familiarity stays with the
+// session that watched it.
+
+const GENERATION_TABLES = [
+	"playlist_draft",
+	"playlist_generation",
+	"generation_run",
+] as const;
+
+const REQUEST = {
+	prompt: BRIEF,
+	trackCount: 3,
+	creativity: "balanced",
+	engine: "gemini",
+	purpose: "discover",
+} as const;
+
+const parsed = (text: string): unknown => {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return text;
+	}
+};
+
+/** The value with each slot's Spotify id left out, the one place a sentinel may be stored. */
+const withoutSlotIds = (value: unknown): unknown =>
+	Array.isArray(value)
+		? value.map(withoutSlotIds)
+		: value && typeof value === "object"
+			? Object.fromEntries(
+					Object.entries(value).map(([key, inner]) => [
+						key,
+						key === "songs" && Array.isArray(inner)
+							? inner.map(({ songId: _, ...song }) => withoutSlotIds(song))
+							: withoutSlotIds(inner),
+					]),
+				)
+			: value;
+
+/** Every sentinel, and any familiarity, a draft or generation state row holds. */
+async function generationStateLeaks(client: import("@libsql/client").Client) {
+	const found: string[] = [];
+	for (const table of GENERATION_TABLES) {
+		const { rows, columns } = await client.execute(`SELECT * FROM "${table}"`);
+		for (const row of rows)
+			for (const column of columns) {
+				const stored = JSON.stringify(
+					withoutSlotIds(parsed(String(row[column] ?? ""))),
+				);
+				for (const sentinel of [...SPOTIFY_SENTINELS, '"familiarity"'])
+					if (stored.includes(sentinel))
+						found.push(`${sentinel} in ${table}.${column}`);
+			}
+	}
+	return found;
+}
+
+/** A migrated database behind the generation workflows and their stores. */
+async function durableGenerations() {
+	const { RunRepository } = await import("~/server/generation/run-repository");
+	const { GenerationRepository } = await import(
+		"~/server/generation/repository"
+	);
+	const { GenerationModule } = await import("~/server/generation/module");
+	const { client, db } = await migratedDatabase();
+	stores.runs = new RunRepository(db);
+	stores.legacy = new GenerationRepository(db);
+	return {
+		client,
+		module: (start: (id: string) => Promise<unknown>) =>
+			new GenerationModule(db, start),
+	};
+}
+
+test("a finished generation keeps only Spotify ids in its draft and state, and reopens without familiarity", async () => {
+	const { checkpointedGenerationWorkflow } = await import(
+		"~/workflows/checkpointed-generation/workflow"
+	);
+	const { playlistGenerationWorkflow } = await import(
+		"~/workflows/playlist-generation/workflow"
+	);
+	const { TEST_SESSION } = await import("./setup");
+	const user = TEST_SESSION.user.id;
+	const { client, module } = await durableGenerations();
+	installSentinelProviders(openDatabases);
+	try {
+		const generation = module(checkpointedGenerationWorkflow);
+		const created = await generation.create(user, crypto.randomUUID(), REQUEST);
+		// A generation queued by an earlier build finishes on the legacy path.
+		const legacyId = crypto.randomUUID();
+		await stores.legacy?.create(user, legacyId, REQUEST);
+		await playlistGenerationWorkflow(legacyId);
+
+		const finished = await generation.observe(user, created.playlist.id);
+		const legacy = await generation.observe(user, legacyId);
+		expect(finished?.generation?.state.status).toBe("completed");
+		expect(legacy?.playlist.generation.status).toBe("complete");
+		for (const snapshot of [finished, legacy]) {
+			const songs = snapshot?.playlist.songs ?? [];
+			expect(songs).toHaveLength(3);
+			expect(
+				songs.every((song) => String(song.songId).startsWith("ZZSPOTIFYID3K")),
+			).toBe(true);
+			expect(songs.map((song) => song.familiarity)).toEqual([
+				undefined,
+				undefined,
+				undefined,
+			]);
+		}
+		expect(await generationStateLeaks(client)).toEqual([]);
+	} finally {
+		client.close();
+	}
+});
+
+test("a generation stopped after resolution keeps only Spotify ids, while its listener still sees what they know", async () => {
+	const steps = await import("~/workflows/checkpointed-generation/steps");
+	const { TEST_SESSION } = await import("./setup");
+	const user = TEST_SESSION.user.id;
+	const { client, module } = await durableGenerations();
+	installSentinelProviders();
+	try {
+		const generation = module(async () => {});
+		const created = await generation.create(user, crypto.randomUUID(), REQUEST);
+		const id = created.generation?.id ?? "";
+		const intent = await steps.interpretIntentStep(id);
+		const research = await steps.retrieveCandidatesStep(id, intent ?? null);
+		const curated = await steps.curatePicksStep(id, research);
+		await steps.resolveRecordingsStep(id, research, curated);
+
+		const running = await generation.observe(user, created.playlist.id);
+		expect(running?.generation?.state).toEqual({
+			status: "running",
+			phase: "resolution",
+		});
+		expect(
+			running?.playlist.songs
+				.toSorted((a, b) => a.order - b.order)
+				.map((song) => [song.artist, song.familiarity]),
+		).toEqual([
+			["Artist A", "new"],
+			["Artist B", "known-artist"],
+			["Artist C", "new"],
+		]);
+		expect(await generationStateLeaks(client)).toEqual([]);
 	} finally {
 		client.close();
 	}

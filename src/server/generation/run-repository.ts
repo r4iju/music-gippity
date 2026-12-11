@@ -17,6 +17,7 @@ import { GenerationSnapshotSchema } from "~/lib/generation-snapshot";
 import {
 	applyGenerationLine,
 	emptyDraft,
+	fromPersistedDraft,
 	startGeneration,
 } from "~/lib/playlist-generation";
 import { type PlaylistLine, PlaylistLineSchema } from "~/lib/playlist-stream";
@@ -46,7 +47,7 @@ type Joined = {
 const toSnapshot = ({ run, playlist }: Joined) =>
 	GenerationSnapshotSchema.parse({
 		playlist: {
-			...PlaylistContentsSchema.parse(playlist.contents),
+			...fromPersistedDraft(PlaylistContentsSchema.parse(playlist.contents)),
 			generation: presentGeneration(run.id, RunStateSchema.parse(run.state)),
 		},
 		generation: { id: run.id, state: run.state },

@@ -28,6 +28,7 @@ import { replaceRecording } from "~/lib/playlist-client";
 import {
 	editSongs,
 	emptyDraft,
+	type FamiliarityMemory,
 	type PlaylistDraft,
 	startGeneration,
 } from "~/lib/playlist-generation";
@@ -85,6 +86,8 @@ export function PlaylistProvider({
 	const search = useSearchParams();
 	// Ephemeral local drafts survive URL handoffs even when browser storage is unavailable.
 	const draftCacheRef = useRef<PlaylistDraft | null>(null);
+	// A generation's familiarity is read only while it runs; the session keeps what it was shown.
+	const familiarityRef = useRef<FamiliarityMemory>(new Map());
 	const pendingKey =
 		pathname === "/dashboard/create-playlist" ? search.get("playlistId") : null;
 	const [handoff, setHandoff] = useState<{ from: string; to: string } | null>(
@@ -103,6 +106,7 @@ export function PlaylistProvider({
 			userId={userId}
 			pendingKey={pendingKey}
 			draftCacheRef={draftCacheRef}
+			familiarityRef={familiarityRef}
 		>
 			{children}
 		</PlaylistSession>
@@ -114,6 +118,7 @@ const PlaylistSession = ({
 	userId,
 	pendingKey,
 	draftCacheRef,
+	familiarityRef,
 	sessionKey,
 	onAcknowledge,
 }: {
@@ -121,6 +126,7 @@ const PlaylistSession = ({
 	userId: string;
 	pendingKey: string | null;
 	draftCacheRef: React.RefObject<PlaylistDraft | null>;
+	familiarityRef: React.RefObject<FamiliarityMemory>;
 	sessionKey: string;
 	onAcknowledge: (from: string, to: string) => void;
 }) => {
@@ -130,7 +136,7 @@ const PlaylistSession = ({
 		current,
 		storageWarning,
 		recoveryWarning,
-	} = usePlaylistDraft(userId, pendingKey, draftCacheRef);
+	} = usePlaylistDraft(userId, pendingKey, draftCacheRef, familiarityRef);
 	const pathname = usePathname();
 	const search = useSearchParams();
 	const pathId = z

@@ -11,8 +11,9 @@ import {
 } from "~/lib/generation-snapshot";
 import {
 	applyGenerationLine,
-	DraftSchema,
 	emptyDraft,
+	fromPersistedDraft,
+	PersistedDraftSchema,
 	type PlaylistDraft,
 	startGeneration,
 } from "~/lib/playlist-generation";
@@ -22,9 +23,11 @@ import * as schema from "~/server/schema";
 const table = schema.playlistGenerations;
 type Row = typeof table.$inferSelect;
 export class GenerationConflictError extends Error {}
+const restore = (row: Row) =>
+	fromPersistedDraft(PersistedDraftSchema.parse(row.state));
 const snapshot = (row: Row): GenerationSnapshot =>
 	GenerationSnapshotSchema.parse({
-		playlist: row.state,
+		playlist: restore(row),
 		revision: row.revision,
 		createdAt: row.createdAt,
 		updatedAt: row.updatedAt,
@@ -42,7 +45,11 @@ export class GenerationRepository {
 			.values({
 				id,
 				userId,
-				state: { ...draft, id, generation: { status: "queued", runId: id } },
+				state: PersistedDraftSchema.parse({
+					...draft,
+					id,
+					generation: { status: "queued", runId: id },
+				}),
 				createdAt: now,
 				updatedAt: now,
 			})
@@ -73,7 +80,7 @@ export class GenerationRepository {
 				.orderBy(desc(table.createdAt))
 				.limit(30)
 		).map((row) => {
-			const state = DraftSchema.parse(row.state);
+			const state = PersistedDraftSchema.parse(row.state);
 			return {
 				id: row.id,
 				name: state.name,
@@ -85,7 +92,7 @@ export class GenerationRepository {
 	}
 	async workerRow(id: string) {
 		const [row] = await this.db.select().from(table).where(eq(table.id, id));
-		return row ? { ...row, state: DraftSchema.parse(row.state) } : null;
+		return row ? { ...row, state: restore(row) } : null;
 	}
 	/** The generation row is the outbox; no viewer is needed to recover dispatch. */
 	async recoveryCandidates() {
@@ -136,7 +143,10 @@ export class GenerationRepository {
 				startedAt: Date.now(),
 				updatedAt: Date.now(),
 				revision: row.revision + 1,
-				state: { ...row.state, generation: { status: "running", runId: id } },
+				state: PersistedDraftSchema.parse({
+					...row.state,
+					generation: { status: "running", runId: id },
+				}),
 			})
 			.where(
 				and(
@@ -149,14 +159,18 @@ export class GenerationRepository {
 			.returning();
 		return claimed ?? null;
 	}
-	private async write(row: Row, state: PlaylistDraft, workerId: string | null) {
+	private async write(
+		row: Pick<Row, "id" | "revision">,
+		state: PlaylistDraft,
+		workerId: string | null,
+	) {
 		const finishedAt = isGenerating(state.generation.status)
 			? null
 			: Date.now();
 		const [updated] = await this.db
 			.update(table)
 			.set({
-				state,
+				state: PersistedDraftSchema.parse(state),
 				revision: row.revision + 1,
 				updatedAt: Date.now(),
 				finishedAt,
