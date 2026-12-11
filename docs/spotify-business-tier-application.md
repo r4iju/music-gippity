@@ -71,25 +71,30 @@ applicant's real registered details.
 
 **Short description of the app (what it does for the user)**
 
-> Music Gippity turns a short text brief ("rainy Sunday bossa nova",
-> "90s UK garage for a house party") into a playlist in the user's own
-> Spotify account. The user writes the brief, picks a mood, track count and
-> creativity level, and the app streams a list of suggested songs with a
-> one-line reason for each. The user can remove or replace songs, then save
-> the result as a private playlist in their Spotify account with one click.
+> Music Gippity is a playlist generator. It turns a short text brief
+> ("rainy Sunday bossa nova", "90s UK garage for a house party") into a
+> playlist in the user's own Spotify account. The user writes the brief,
+> picks a mood, track count and creativity level, and the app streams a list
+> of suggested songs with a one-line reason for each. The user can remove or
+> replace songs, then save the result as a private playlist in their Spotify
+> account with one click. Nothing happens in the user's Spotify account
+> until they click: the app never creates playlists, starts playback or
+> changes anything on its own.
 
 **How the app uses the Spotify platform**
 
-> Spotify is used for three things only: signing the user in, resolving the
-> suggested artist and song names to Spotify tracks (Search and Track
-> endpoints) so the playlist can be created, and creating the playlist and
-> adding the tracks to it (`POST /me/playlists`,
-> `POST /playlists/{id}/items`). Optionally the user can start and pause
-> playback of a suggested track from inside the app on their active device.
-> The user's top, saved and recently played tracks are read once per
-> generation to mark songs they already know in the interface and to keep a
-> "discover" playlist from repeating them; this comparison happens in the
-> app's own code and the data is discarded afterwards.
+> Spotify is used for four things: signing the user in; resolving the
+> suggested artist and song names to Spotify tracks (Search) so the
+> playlist can be created; creating the playlist and adding the tracks to it
+> (`POST /me/playlists`, `POST /playlists/{id}/items`); and showing current
+> track details (title, artists, album, cover art) when the user views a
+> playlist, read live from Get Playlist Items or Get Track and never stored.
+> The user can also start and pause playback of a suggested track from
+> inside the app on their active device, by pressing a button. The user's
+> top, saved and recently played tracks are read once per generation to mark
+> songs they already know in the interface and to keep a "discover" playlist
+> from repeating them; this comparison happens in the app's own code, and
+> the data is deleted when the generation ends.
 
 **Use of AI / machine learning (how it relates to Spotify Content)**
 
@@ -113,19 +118,34 @@ applicant's real registered details.
 | Scope | Feature |
 | --- | --- |
 | `user-read-email`, `user-read-private` | Sign in; show who is logged in |
-| `playlist-modify-private`, `playlist-modify-public` | Create the generated playlist in the user's account |
-| `user-modify-playback-state` | In-app play and pause of a suggested track |
-| `user-top-read`, `user-library-read`, `user-read-recently-played` | Mark songs the user already knows; keep a discovery playlist off them (compared in-app, never sent to a model, never stored) |
+| `playlist-modify-private` | Create the generated playlist (always private) in the user's account |
+| `user-modify-playback-state` | In-app play and pause of a suggested track, on the user's click |
+| `user-top-read`, `user-library-read`, `user-read-recently-played` | Mark songs the user already knows; keep a discovery playlist off them (compared in-app, never sent to a model or any third party, deleted when the generation ends) |
+
+**Third parties**
+
+> The app asks open music databases (MusicBrainz, Last.fm, Deezer, lrclib,
+> ListenBrainz) for facts such as release year and whether a recording is
+> instrumental. They are asked only about the AI's own suggestions (the
+> artist and song names it proposed), never about anything Spotify returned:
+> no Spotify ids, ISRCs, titles, album names or durations are sent to them.
+> The app matches their answers to the Spotify recording in its own code.
 
 **Data storage**
 
 > We store the user's Spotify id, display name, email, avatar and OAuth
-> tokens; the playlists and songs the user created in the app; progress
-> data for in-flight generations; and aggregate AI token counts. We do not
-> store the user's listening history or library. *Disconnect Spotify* on the
-> account page deletes every record for the account immediately, and users
-> can also revoke access from their Spotify account settings. Requests sent
-> via GitHub issues are honoured within five days.
+> tokens; the user's briefs and settings; for each playlist, the AI's song
+> suggestions and reasons, facts from open music databases, and the Spotify
+> id of each matched track and of the exported playlist. We do not store
+> Spotify's track titles, album names, cover art, ISRCs or other catalogue
+> metadata: they are fetched from Spotify each time a playlist is shown.
+> While a generation runs, its progress (including the tracks it resolved
+> and the user's known songs) is kept so it can resume; the Spotify data in
+> it is deleted when the generation ends. Aggregate AI token counts are kept
+> per account. *Disconnect Spotify* on the account page deletes every record
+> for the account immediately, and users can also revoke access from their
+> Spotify account settings. Requests sent via GitHub issues are honoured
+> within five days.
 
 **Attribution and branding**
 
@@ -157,19 +177,27 @@ owner, exactly as on the 開業届.
   words agent or assistant; keep it so.
 - **III.13** forbids analysing Spotify Content, including "building profiles
   of users". The known-songs check compares the listener's top, saved and
-  recent tracks in memory and keeps nothing, as the form answer above says.
-  If the reviewer objects, those three scopes and the discovery filter are
-  the part to drop.
+  recent tracks in the app's own code; the known set lives in the running
+  generation's checkpoint and is deleted when the generation ends, as the
+  form answer above says. If the reviewer objects, those three scopes and
+  the discovery filter are the part to drop.
 - **III.14 and Terms IV.2.1**: no Spotify Content may train, fine-tune,
   improve or be ingested by a model. Unchanged in substance, and guarded by
   `tests/spotify-content-boundary.test.ts`.
 - **Terms IV.3.1** forbids persistent copies, compilations or databases of
   Spotify Content, and allows only temporary caching of metadata and cover
-  art as the app needs to work. The `songs` table (`src/server/schema.ts`)
-  keeps Spotify's album title, album image URL and year indefinitely. Before
-  applying, store only the Spotify track id (plus the AI's own picks) and
-  fetch the display fields from Spotify when a playlist is shown, or give the
-  cached fields an expiry. The data storage answer above must match.
+  art as the app needs to work. Done for this application: saved playlists,
+  drafts and finished generations keep Spotify ids only, display fields are
+  fetched live, and a one-off migration scrubbed existing rows. Spotify ids
+  themselves are not explicitly exempt; if the reviewer objects, keep a
+  saved playlist only until it is exported, then only its Spotify link.
+- **Terms IV.2.5** forbids transferring Spotify Content to third parties.
+  Open music databases are asked about the AI's picks only, and the
+  boundary test fails if a Spotify string reaches any non-Spotify host.
+- **Vercel Workflow** passes a running generation's resolved tracks between
+  steps, so Vercel's run log holds them for its retention period. Vercel
+  hosts the app, which the Terms' processor exception covers; say so if the
+  reviewer asks where data is processed.
 - **Terms IV.4** (new) covers AI coding tools: documentation, sample code and
   API definitions may go into them, other Spotify Content may not, and
   Spotify may ask which tools were used. Don't paste real Spotify API
@@ -178,7 +206,7 @@ owner, exactly as on the 開業届.
 ## Dashboard settings to keep aligned
 
 - App description in the dashboard (Basic Information), 256 characters max:
-  "Turns a short text brief into a private playlist in the user's Spotify account. An AI model proposes song names from the brief only; Spotify then resolves them and creates the playlist. No Spotify content or user data reaches any AI model." (saved 2026-09-23)
+  "Playlist generator: turns a text brief into a private playlist in the user's Spotify account. An AI model proposes song names from the brief only; Spotify resolves them. No Spotify content reaches an AI model or third party." (saved 2026-09-23 with earlier wording; paste this one before applying and record the date)
 - Website: https://music-gippity.vercel.app
 - Redirect URIs: the production callback plus two Vercel preview callbacks; unchanged.
 - User Management: the allow-listed testers (Personal tier only).
@@ -187,7 +215,8 @@ owner, exactly as on the 開業届.
 
 `evals/listener.json` was a committed listener snapshot: top, saved and
 recent tracks with their Spotify ids, ISRCs and artists. The eval notes also
-carried a few Spotify track ids and titles Spotify resolved. Both are gone from the tree: evals now read the known
+carried a few Spotify track ids and titles Spotify resolved. Both are gone
+from the tree: evals now read the known
 set live from a signed-in account, hold it in memory and discard it at exit,
 and every eval writes its results without Spotify ids, ISRCs or Spotify
 metadata. Git history still holds the snapshot, from the initial public
