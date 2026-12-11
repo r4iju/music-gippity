@@ -52,8 +52,8 @@ const delegate = <T extends object>(target: () => T | undefined) =>
 		},
 	});
 mock.module("~/server/generation/store", () => ({
-	generationRuns: delegate(() => stores.runs),
-	generations: delegate(() => stores.legacy),
+	getRunRepository: () => delegate(() => stores.runs),
+	getGenerationRepository: () => delegate(() => stores.legacy),
 }));
 const workflow = await import("workflow");
 mock.module("workflow", () => ({

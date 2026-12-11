@@ -1,7 +1,7 @@
 import { createClient } from "@libsql/client";
 import { and, eq } from "drizzle-orm";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
-import { env } from "~/env.mjs";
+import { getEnv } from "~/env.mjs";
 import { type Listener, spotifyListener } from "~/server/api/listener";
 import type { KnownRecording } from "~/server/api/spotify";
 import * as schema from "~/server/schema";
@@ -87,14 +87,14 @@ export async function listenerToken(
  * listening history, which Spotify's terms forbid keeping a copy of.
  */
 export async function liveListener(
-	market = env.EVAL_SPOTIFY_MARKET,
+	market = getEnv().EVAL_SPOTIFY_MARKET,
 	wanted = process.env.EVAL_LISTENER,
 ): Promise<Listener> {
 	// The test preload stubs the app's database module, so the eval opens
 	// its own connection.
 	const client = createClient({
-		url: env.TURSO_DATABASE_URL,
-		authToken: env.TURSO_AUTH_TOKEN,
+		url: getEnv().TURSO_DATABASE_URL,
+		authToken: getEnv().TURSO_AUTH_TOKEN,
 	});
 	let token: string;
 	try {

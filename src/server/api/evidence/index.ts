@@ -1,5 +1,5 @@
 import type { Song } from "~/contexts/playlist-provider";
-import { env } from "~/env.mjs";
+import { getEnv } from "~/env.mjs";
 import type {
 	Evidence,
 	EvidenceMatch,
@@ -8,7 +8,7 @@ import type {
 } from "~/lib/evidence";
 import { baseTitle, releaseYear } from "~/lib/resolution";
 import { hasLastfmKey, type LastfmTrack, trackInfo } from "../lastfm";
-import { musicbrainz, USER_AGENT, unquoted } from "../musicbrainz";
+import { getMusicBrainzLimiter, USER_AGENT, unquoted } from "../musicbrainz";
 import { matchRecords, type ResolvedRecording } from "./match";
 
 export type { ResolvedRecording } from "./match";
@@ -24,9 +24,6 @@ export interface AskedPick {
 	title: string;
 }
 
-// Each source answers within this deadline or counts as unknown, so a slow
-// source can only delay the repair stage, never block the playlist.
-const DEADLINE_MS = Number(env.EVIDENCE_DEADLINE_MS);
 // Facts about a recording do not change; cache them across playlists.
 const REVALIDATE_SECONDS = 60 * 60 * 24 * 30;
 // One search returns every version of a popular song, so the recording's
@@ -60,7 +57,11 @@ async function withDeadline<T>(
 	lookup: (signal: AbortSignal) => Promise<Answer<T>>,
 ): Promise<Answer<T>> {
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), DEADLINE_MS);
+	// Each source answers within this deadline or counts as unknown.
+	const timer = setTimeout(
+		() => controller.abort(),
+		Number(getEnv().EVIDENCE_DEADLINE_MS),
+	);
 	try {
 		return await Promise.race([
 			lookup(controller.signal),
@@ -96,7 +97,7 @@ const creditsOf = (recording: MusicBrainzRecording) =>
 	);
 
 const musicbrainzLookup = (pick: AskedPick, recording: ResolvedRecording) =>
-	musicbrainz.run(() =>
+	getMusicBrainzLimiter().run(() =>
 		withDeadline<{
 			mbid: string;
 			artistMbid: string | null;
@@ -150,7 +151,7 @@ const musicbrainzLookup = (pick: AskedPick, recording: ResolvedRecording) =>
 
 /** The country of a MusicBrainz artist, which its recording search omits. */
 const musicbrainzCountry = (artistMbid: string, match: EvidenceMatch) =>
-	musicbrainz.run(() =>
+	getMusicBrainzLimiter().run(() =>
 		withDeadline<string>(async (signal) => {
 			const res = await request(
 				`https://musicbrainz.org/ws/2/artist/${encodeURIComponent(artistMbid)}?fmt=json`,
