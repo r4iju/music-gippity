@@ -3,6 +3,10 @@
 // fake Spotify that answers with sentinel strings wherever its content can
 // appear, and no engine request may carry any of them.
 import { afterEach, expect, mock, setSystemTime, test } from "bun:test";
+import { z } from "zod";
+import { EvidenceSchema } from "~/lib/evidence";
+import { SONG_ORIGINS } from "~/lib/playlist-stream";
+import { RESOLUTION_ATTEMPTS, RESOLUTION_TIERS } from "~/lib/resolution";
 import { SPOTIFY_SCOPES } from "~/lib/spotify-scopes";
 import type { GenerationRepository } from "~/server/generation/repository";
 import type { RunRepository } from "~/server/generation/run-repository";
@@ -974,6 +978,54 @@ async function generationStateLeaks(client: import("@libsql/client").Client) {
 	return found;
 }
 
+/**
+ * What the code before story 8 (14f0d5b) requires of a stored draft's song,
+ * copied here: a release that fails can roll back to it, and it must still
+ * open every draft and generation state the app stores now.
+ */
+const PreviousStoredSong = z.object({
+	id: z.string().trim().min(1),
+	order: z.number(),
+	artist: z.string().trim().min(1),
+	title: z.string().trim().min(1),
+	songId: z.string().nullish(),
+	resolution: z
+		.object({
+			tier: z.enum(RESOLUTION_TIERS),
+			drift: z.boolean(),
+			isrc: z.string().nullable(),
+			attempt: z.enum(RESOLUTION_ATTEMPTS).optional(),
+		})
+		.optional(),
+	origin: z.enum(SONG_ORIGINS).optional(),
+	evidence: EvidenceSchema.optional(),
+	reason: z.string().optional(),
+});
+
+/** Every stored draft or generation state the code before story 8 could not open. */
+async function unreadableAfterRollback(
+	client: import("@libsql/client").Client,
+) {
+	const { PlaylistContentsSchema } = await import("~/lib/generation-run");
+	const Previous = PlaylistContentsSchema.extend({
+		songs: z.array(PreviousStoredSong).max(100),
+	});
+	const found: string[] = [];
+	for (const [table, column] of [
+		["playlist_draft", "contents"],
+		["playlist_generation", "state"],
+	] as const) {
+		const { rows } = await client.execute(`SELECT ${column} FROM ${table}`);
+		for (const row of rows) {
+			const result = Previous.safeParse(JSON.parse(String(row[column])));
+			if (!result.success)
+				for (const issue of result.error.issues)
+					found.push(`${table}.${column} ${issue.path.join(".")}`);
+		}
+	}
+	return [...new Set(found)];
+}
+
 /** A migrated database behind the generation workflows and their stores. */
 async function durableGenerations() {
 	const { RunRepository } = await import("~/server/generation/run-repository");
@@ -1027,6 +1079,7 @@ test("a finished generation keeps only Spotify ids in its draft and state, and r
 			]);
 		}
 		expect(await generationStateLeaks(client)).toEqual([]);
+		expect(await unreadableAfterRollback(client)).toEqual([]);
 	} finally {
 		client.close();
 	}
@@ -1062,6 +1115,7 @@ test("a generation stopped after resolution keeps only Spotify ids, while its li
 			["Artist C", "new"],
 		]);
 		expect(await generationStateLeaks(client)).toEqual([]);
+		expect(await unreadableAfterRollback(client)).toEqual([]);
 	} finally {
 		client.close();
 	}
@@ -1326,67 +1380,24 @@ test("the migration leaves drafts and generation state as they are now stored, a
 		expect(await stored()).toEqual(once);
 
 		expect(await generationStateLeaks(client)).toEqual([]);
-		// The app reads them as it would have stored them, and so does the
-		// code before story 8 if a release rolls back: that code needs an ISRC
-		// key and accepts no null origin, resolution, reason or evidence.
-		const scrubbed = {
-			...WITH_SPOTIFY,
-			songs: [
-				{
-					id: "slot-1",
-					order: 1,
-					artist: "Artist 1",
-					title: "Title 1",
-					songId: "ZZSPOTIFYID3K",
-					origin: "pick",
-					resolution: {
-						tier: "exact",
-						drift: false,
-						isrc: null,
-						attempt: "retry",
-					},
-					reason: "A night-drive pulse",
-					evidence: legacyEvidence,
-				},
-				{
-					id: "slot-2",
-					order: 2,
-					artist: "Artist 2",
-					title: "Title 2",
-					songId: "ZZSPOTIFYID3K",
-					resolution: { tier: "fuzzy", drift: true, isrc: null },
-					evidence: legacyEvidence,
-				},
-				{
-					id: "slot-3",
-					order: 3,
-					artist: "Artist 3",
-					title: "Title 3",
-					songId: null,
-					resolution: { tier: "unresolved", drift: false, isrc: null },
-				},
-			],
-		};
-		for (const id of ["draft-completed", "draft-running"]) {
-			const contents = JSON.parse(String(once.drafts[id]?.contents));
-			expect(contents).toStrictEqual(scrubbed);
-			expect(PlaylistContentsSchema.parse(contents)).toStrictEqual(
-				PlaylistContentsSchema.parse(WITH_SPOTIFY),
+		// Each is stored as the app stores it now, which the code before story 8
+		// also opens if a release rolls back.
+		const asStored = (value: unknown) => JSON.parse(JSON.stringify(value));
+		for (const id of ["draft-completed", "draft-running"])
+			expect(JSON.parse(String(once.drafts[id]?.contents))).toStrictEqual(
+				asStored(PlaylistContentsSchema.parse(WITH_SPOTIFY)),
 			);
-		}
-		const state = JSON.parse(
-			String(once.generations["generation-with-spotify"]?.state),
+		expect(
+			JSON.parse(String(once.generations["generation-with-spotify"]?.state)),
+		).toStrictEqual(
+			asStored(
+				PersistedDraftSchema.parse({
+					...WITH_SPOTIFY,
+					generation: { status: "complete" },
+				}),
+			),
 		);
-		expect(state).toStrictEqual({
-			...scrubbed,
-			generation: { status: "complete" },
-		});
-		expect(PersistedDraftSchema.parse(state)).toStrictEqual(
-			PersistedDraftSchema.parse({
-				...WITH_SPOTIFY,
-				generation: { status: "complete" },
-			}),
-		);
+		expect(await unreadableAfterRollback(client)).toEqual([]);
 		for (const id of ["draft-failed", "draft-cancelled"])
 			expect(once.drafts[id]).toEqual(before.drafts[id]);
 		expect(once.generations["generation-without-spotify"]).toEqual(

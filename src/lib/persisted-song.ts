@@ -4,8 +4,11 @@ import { SONG_ORIGINS } from "./playlist-stream";
 import { RESOLUTION_ATTEMPTS, RESOLUTION_TIERS } from "./resolution";
 
 const nonEmpty = z.string().trim().min(1);
+// An empty field is left out rather than stored as null, and a resolution
+// keeps a null ISRC: the code before this shape rejects null fields and needs
+// that key, and a release that fails may roll back to it.
 const stored = <T extends z.ZodType>(schema: T) =>
-	schema.nullish().transform((value) => value ?? null);
+	schema.nullish().transform((value) => value ?? undefined);
 
 /**
  * A slot as the database keeps it. Spotify's Developer Terms allow no
@@ -24,24 +27,33 @@ export const PersistedSongSchema = z.object({
 	songId: stored(z.string()),
 	origin: stored(z.enum(SONG_ORIGINS)),
 	resolution: stored(
-		z.object({
-			tier: z.enum(RESOLUTION_TIERS),
-			drift: z.boolean(),
-			attempt: z.enum(RESOLUTION_ATTEMPTS).optional(),
-		}),
+		z
+			.object({
+				tier: z.enum(RESOLUTION_TIERS),
+				drift: z.boolean(),
+				attempt: z.enum(RESOLUTION_ATTEMPTS).optional(),
+			})
+			.transform(({ tier, drift, attempt }) => ({
+				tier,
+				drift,
+				isrc: null,
+				...(attempt && { attempt }),
+			})),
 	),
 	reason: stored(z.string()),
 	evidence: stored(EvidenceSchema),
 });
 export type PersistedSong = z.output<typeof PersistedSongSchema>;
+/** A slot as read back, where a saved song's empty column is null. */
+type StoredSong = z.input<typeof PersistedSongSchema>;
 
 /** A stored slot as the playlist view holds it, before Spotify's details join it. */
-export const fromPersistedSong = (song: PersistedSong) => ({
+export const fromPersistedSong = (song: StoredSong) => ({
 	id: song.id,
 	order: song.order,
 	artist: song.artist,
 	title: song.title,
-	songId: song.songId,
+	songId: song.songId ?? undefined,
 	origin: song.origin ?? undefined,
 	resolution: song.resolution ? { ...song.resolution, isrc: null } : undefined,
 	reason: song.reason ?? undefined,
@@ -49,7 +61,7 @@ export const fromPersistedSong = (song: PersistedSong) => ({
 });
 
 /** The ids of the first four resolved slots, whose current covers front a saved playlist. */
-export const coverIds = (songs: Pick<PersistedSong, "order" | "songId">[]) =>
+export const coverIds = (songs: Pick<StoredSong, "order" | "songId">[]) =>
 	songs
 		.toSorted((a, b) => a.order - b.order)
 		.flatMap((song) => (song.songId ? [song.songId] : []))
