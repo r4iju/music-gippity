@@ -1071,7 +1071,7 @@ test("a generation stopped after resolution keeps only Spotify ids, while its li
 // before they kept only Spotify ids is scrubbed by a migration.
 
 const SCRUB = "migrations/0009_scrub_spotify_content.sql";
-const BEFORE_SCRUB = "0008_song_spotify_ids_only";
+const BEFORE_SCRUB = "0008_song_persisted_fields";
 
 const legacyEvidence = {
 	firstReleaseYear: { value: 1984, source: "musicbrainz" },
@@ -1204,7 +1204,7 @@ async function legacyDatabase() {
 	const { client } = await migratedDatabase(BEFORE_SCRUB);
 	const insert = (table: string, row: Record<string, unknown>) =>
 		client.execute({
-			sql: `INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => "?")})`,
+			sql: `INSERT INTO "${table}" (${Object.keys(row).map((column) => `"${column}"`)}) VALUES (${Object.keys(row).map(() => "?")})`,
 			args: Object.values(row).map((value) =>
 				value !== null && typeof value === "object"
 					? JSON.stringify(value)
@@ -1264,6 +1264,35 @@ async function legacyDatabase() {
 		created_at: 1,
 		updated_at: 1,
 	});
+	await insert("playlist", {
+		id: "saved-playlist",
+		user_id: user,
+		prompt: BRIEF,
+		length: 2,
+		name: "Night drive",
+		description: "Synthwave after dark",
+	});
+	await insert("song", {
+		id: "saved-before",
+		playlist_id: "saved-playlist",
+		order: 1,
+		title: "Title 1",
+		artist: "Artist 1",
+		song_id: "ZZSPOTIFYID3K",
+		album_title: "ZZ-SPOTIFY-ALBUM-3K",
+		album_image: "https://i.scdn.co/image/ZZIMAGE3K",
+		album_year: 1984,
+	});
+	await insert("song", {
+		id: "saved-now",
+		playlist_id: "saved-playlist",
+		order: 2,
+		title: "Title 2",
+		artist: "Artist 2",
+		song_id: "ZZSPOTIFYID3K",
+		origin: "pick",
+		reason: "A night-drive pulse",
+	});
 	const rows = async (table: string) => {
 		const { rows, columns } = await client.execute(
 			`SELECT * FROM ${table} ORDER BY id`,
@@ -1297,13 +1326,62 @@ test("the migration leaves drafts and generation state as they are now stored, a
 		expect(await stored()).toEqual(once);
 
 		expect(await generationStateLeaks(client)).toEqual([]);
-		for (const id of ["draft-completed", "draft-running"])
-			expect(JSON.parse(String(once.drafts[id]?.contents))).toStrictEqual(
+		// The app reads them as it would have stored them, and so does the
+		// code before story 8 if a release rolls back: that code needs an ISRC
+		// key and accepts no null origin, resolution, reason or evidence.
+		const scrubbed = {
+			...WITH_SPOTIFY,
+			songs: [
+				{
+					id: "slot-1",
+					order: 1,
+					artist: "Artist 1",
+					title: "Title 1",
+					songId: "ZZSPOTIFYID3K",
+					origin: "pick",
+					resolution: {
+						tier: "exact",
+						drift: false,
+						isrc: null,
+						attempt: "retry",
+					},
+					reason: "A night-drive pulse",
+					evidence: legacyEvidence,
+				},
+				{
+					id: "slot-2",
+					order: 2,
+					artist: "Artist 2",
+					title: "Title 2",
+					songId: "ZZSPOTIFYID3K",
+					resolution: { tier: "fuzzy", drift: true, isrc: null },
+					evidence: legacyEvidence,
+				},
+				{
+					id: "slot-3",
+					order: 3,
+					artist: "Artist 3",
+					title: "Title 3",
+					songId: null,
+					resolution: { tier: "unresolved", drift: false, isrc: null },
+				},
+			],
+		};
+		for (const id of ["draft-completed", "draft-running"]) {
+			const contents = JSON.parse(String(once.drafts[id]?.contents));
+			expect(contents).toStrictEqual(scrubbed);
+			expect(PlaylistContentsSchema.parse(contents)).toStrictEqual(
 				PlaylistContentsSchema.parse(WITH_SPOTIFY),
 			);
-		expect(
-			JSON.parse(String(once.generations["generation-with-spotify"]?.state)),
-		).toStrictEqual(
+		}
+		const state = JSON.parse(
+			String(once.generations["generation-with-spotify"]?.state),
+		);
+		expect(state).toStrictEqual({
+			...scrubbed,
+			generation: { status: "complete" },
+		});
+		expect(PersistedDraftSchema.parse(state)).toStrictEqual(
 			PersistedDraftSchema.parse({
 				...WITH_SPOTIFY,
 				generation: { status: "complete" },
@@ -1343,6 +1421,28 @@ test("the migration empties finished generations' Spotify-bearing checkpoints an
 				finished && holdsSpotify ? { ...row, output: null } : row,
 			);
 		}
+	} finally {
+		client.close();
+	}
+});
+
+test("the migration empties saved songs' Spotify album columns and leaves songs saved without them untouched", async () => {
+	const { client, rows, scrub } = await legacyDatabase();
+	try {
+		const before = await rows("song");
+		await scrub();
+		const once = await rows("song");
+		await scrub();
+		expect(await rows("song")).toEqual(once);
+
+		expect(await storedSentinels(client, ["song"])).toEqual([]);
+		expect(once["saved-before"]).toEqual({
+			...before["saved-before"],
+			album_title: null,
+			album_image: null,
+			album_year: null,
+		});
+		expect(once["saved-now"]).toEqual(before["saved-now"]);
 	} finally {
 		client.close();
 	}

@@ -1,7 +1,7 @@
 {
 	"version": "6",
 	"dialect": "sqlite",
-	"id": "97a450c9-8e19-422f-9bd9-3ce4af80047e",
+	"id": "c6c56ac8-19c8-4de7-ba59-fca3bc2ff1e8",
 	"prevId": "4c5f4fd5-044a-4ef5-8b97-47f2ed7ca5c1",
 	"tables": {
 		"account": {
@@ -896,6 +896,27 @@
 				"song_id": {
 					"name": "song_id",
 					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"album_title": {
+					"name": "album_title",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"album_image": {
+					"name": "album_image",
+					"type": "text",
+					"primaryKey": false,
+					"notNull": false,
+					"autoincrement": false
+				},
+				"album_year": {
+					"name": "album_year",
+					"type": "integer",
 					"primaryKey": false,
 					"notNull": false,
 					"autoincrement": false
