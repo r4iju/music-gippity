@@ -61,8 +61,15 @@
 		{
 			"idx": 8,
 			"version": "6",
-			"when": 1796947809841,
-			"tag": "0008_song_spotify_ids_only",
+			"when": 1796950383411,
+			"tag": "0008_song_persisted_fields",
+			"breakpoints": true
+		},
+		{
+			"idx": 9,
+			"version": "6",
+			"when": 1796950383648,
+			"tag": "0009_scrub_spotify_content",
 			"breakpoints": true
 		}
 	]
