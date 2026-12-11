@@ -240,9 +240,6 @@ export const playlists = sqliteTable(
 
 // A saved slot in PersistedSong's shape: title and artist are the curator's
 // (or listener's) words, and songId is the only thing kept from Spotify.
-// The table keeps emptied album_title, album_image and album_year columns,
-// unknown to this schema, until code from before story 8 can no longer be
-// rolled back to; a later migration drops them.
 export const songs = sqliteTable(
 	"song",
 	{

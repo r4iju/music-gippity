@@ -1194,14 +1194,17 @@ const checkpointOutput = (phase: string) =>
 		? { known: knownSet }
 		: { recordings: [legacyResolved(1)] });
 
-/** Rows as a deployment before story 8 left them, in a database migrated up to the scrub. */
-async function legacyDatabase() {
+/**
+ * Rows as code before story 8 writes them, in a database migrated up to the
+ * scrub or, for a release that rolled back or had not deployed yet, past it.
+ */
+async function legacyDatabase(through = BEFORE_SCRUB) {
 	const { ActivePhaseSchema, PlaylistContentsSchema } = await import(
 		"~/lib/generation-run"
 	);
 	const { TEST_SESSION } = await import("./setup");
 	const user = TEST_SESSION.user.id;
-	const { client } = await migratedDatabase(BEFORE_SCRUB);
+	const { client } = await migratedDatabase(through);
 	const insert = (table: string, row: Record<string, unknown>) =>
 		client.execute({
 			sql: `INSERT INTO "${table}" (${Object.keys(row).map((column) => `"${column}"`)}) VALUES (${Object.keys(row).map(() => "?")})`,
@@ -1443,6 +1446,62 @@ test("the migration empties saved songs' Spotify album columns and leaves songs 
 			album_year: null,
 		});
 		expect(once["saved-now"]).toEqual(before["saved-now"]);
+	} finally {
+		client.close();
+	}
+});
+
+const CONTRACT = "migrations/0010_drop_song_album_columns.sql";
+
+test("the contract migration drops the album columns and scrubs what earlier code stored during the release", async () => {
+	const { PlaylistContentsSchema } = await import("~/lib/generation-run");
+	const { PersistedDraftSchema } = await import("~/lib/playlist-generation");
+	const { client, rows } = await legacyDatabase("0009_scrub_spotify_content");
+	try {
+		const before = {
+			songs: await rows("song"),
+			checkpoints: await rows("generation_checkpoint"),
+		};
+		await client.executeMultiple(await Bun.file(CONTRACT).text());
+
+		const { rows: columns } = await client.execute(
+			"SELECT name FROM pragma_table_info('song')",
+		);
+		expect(columns.map((column) => String(column.name))).toEqual([
+			"id",
+			"playlist_id",
+			"order",
+			"title",
+			"artist",
+			"song_id",
+			"origin",
+			"resolution",
+			"reason",
+			"evidence",
+		]);
+		const songs = await rows("song");
+		for (const [id, song] of Object.entries(before.songs)) {
+			const { album_title, album_image, album_year, ...kept } = song;
+			expect(songs[id]).toEqual(kept);
+		}
+
+		expect(await generationStateLeaks(client)).toEqual([]);
+		const drafts = await rows("playlist_draft");
+		for (const draft of Object.values(drafts))
+			PlaylistContentsSchema.parse(JSON.parse(String(draft.contents)));
+		for (const generation of Object.values(await rows("playlist_generation")))
+			PersistedDraftSchema.parse(JSON.parse(String(generation.state)));
+
+		const checkpoints = await rows("generation_checkpoint");
+		for (const [id, row] of Object.entries(before.checkpoints)) {
+			const finished = !id.startsWith("run-running:");
+			const holdsSpotify = SPOTIFY_SENTINELS.some((sentinel) =>
+				String(row.output ?? "").includes(sentinel),
+			);
+			expect(checkpoints[id]).toEqual(
+				finished && holdsSpotify ? { ...row, output: null } : row,
+			);
+		}
 	} finally {
 		client.close();
 	}
