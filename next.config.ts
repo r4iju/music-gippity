@@ -13,14 +13,8 @@ const config: NextConfig = {
 		panicThreshold: "critical_errors",
 	},
 	turbopack: {},
-	images: {
-		remotePatterns: [
-			{
-				protocol: "https",
-				hostname: "i.scdn.co",
-				pathname: "/image/**",
-			},
-		],
-	},
+	// No remote image is optimized: Spotify's artwork is shown straight from
+	// its CDN, since the optimizer would keep a copy in its server cache.
+	images: { remotePatterns: [] },
 };
 export default withWorkflow(withBundleAnalyzer(config));

@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lte, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, not, or } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 import {
 	type PlaylistFormInput,
@@ -17,6 +17,7 @@ import { GenerationSnapshotSchema } from "~/lib/generation-snapshot";
 import {
 	applyGenerationLine,
 	emptyDraft,
+	fromPersistedDraft,
 	startGeneration,
 } from "~/lib/playlist-generation";
 import { type PlaylistLine, PlaylistLineSchema } from "~/lib/playlist-stream";
@@ -39,6 +40,29 @@ const STAGE_BOUNDS_MS: Record<Exclude<RunState["phase"], "queued">, number> = {
 	finalization: 30_000,
 };
 type Database = LibSQLDatabase<typeof schema>;
+/**
+ * Phases whose output holds nothing read from Spotify: the brief's reading,
+ * the curator's picks and the finished slot ids. Every other output (the
+ * known set, resolved recordings) is Spotify Content, which the Developer
+ * Terms let a generation keep only while it runs, and nothing reads a
+ * checkpoint once its generation has ended.
+ */
+const SPOTIFY_FREE_PHASES: RunState["phase"][] = [
+	"intent",
+	"curation",
+	"finalization",
+];
+/** Must run in the transaction that ends the generation. */
+const shedSpotifyContent = (tx: Pick<Database, "update">, id: string) =>
+	tx
+		.update(checkpoints)
+		.set({ output: null })
+		.where(
+			and(
+				eq(checkpoints.runId, id),
+				not(inArray(checkpoints.phase, SPOTIFY_FREE_PHASES)),
+			),
+		);
 type Joined = {
 	run: typeof runs.$inferSelect;
 	playlist: typeof playlists.$inferSelect;
@@ -46,7 +70,7 @@ type Joined = {
 const toSnapshot = ({ run, playlist }: Joined) =>
 	GenerationSnapshotSchema.parse({
 		playlist: {
-			...PlaylistContentsSchema.parse(playlist.contents),
+			...fromPersistedDraft(PlaylistContentsSchema.parse(playlist.contents)),
 			generation: presentGeneration(run.id, RunStateSchema.parse(run.state)),
 		},
 		generation: { id: run.id, state: run.state },
@@ -403,6 +427,7 @@ export class RunRepository {
 				}
 				const next = await change(row, tx);
 				const state = RunStateSchema.parse(next.state);
+				if (!activeRun(state)) await shedSpotifyContent(tx, id);
 				await tx
 					.update(playlists)
 					.set({
@@ -601,6 +626,7 @@ export class RunRepository {
 						updatedAt: now,
 					})
 					.where(eq(playlists.id, row.playlist.id));
+				await shedSpotifyContent(tx, id);
 				await tx
 					.update(runs)
 					.set({ state, finishedAt: now, updatedAt: now })

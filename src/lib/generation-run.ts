@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DraftSchema, type Generation } from "./playlist-generation";
+import { type Generation, PersistedDraftSchema } from "./playlist-generation";
 
 export const PhaseSchema = z.enum([
 	"queued",
@@ -37,9 +37,9 @@ export const RunSummarySchema = z.object({
 	id: z.string().uuid(),
 	state: RunStateSchema,
 });
-export const PlaylistContentsSchema = DraftSchema.omit({
+/** A generation's playlist as the database keeps it, apart from its run. */
+export const PlaylistContentsSchema = PersistedDraftSchema.omit({
 	generation: true,
-	remote: true,
 });
 export type PlaylistContents = z.infer<typeof PlaylistContentsSchema>;
 export const activeRun = (state: RunState) =>

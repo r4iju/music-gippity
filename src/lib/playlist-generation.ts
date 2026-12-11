@@ -5,8 +5,14 @@ import {
 } from "~/app/dashboard/create-playlist/playlist-form-schema";
 import { EvidenceSchema } from "~/lib/evidence";
 import { IntentSchema } from "~/lib/intent";
+import {
+	fromPersistedSong,
+	type PersistedSong,
+	PersistedSongSchema,
+} from "~/lib/persisted-song";
 import { applyOrder } from "~/lib/playlist-order";
 import {
+	type Familiarity,
 	type PlaylistLine,
 	PlaylistLineSchema,
 	SongSchema,
@@ -23,6 +29,7 @@ export const GenerationSchema = z.discriminatedUnion("status", [
 ]);
 export type Generation = z.infer<typeof GenerationSchema>;
 
+/** A draft as stored in the database or browser; its songs keep only Spotify ids. */
 const StoredDraft = z.object({
 	name: z.string(),
 	id: z.string(),
@@ -34,14 +41,7 @@ const StoredDraft = z.object({
 	spotifyPlaylistId: z.string().optional(),
 	isSavedForLater: z.boolean(),
 	isLoading: z.boolean().optional(),
-	songs: z
-		.array(
-			SongSchema.extend({
-				evidence: EvidenceSchema.optional(),
-				reason: z.string().optional(),
-			}),
-		)
-		.max(100),
+	songs: z.array(PersistedSongSchema).max(100),
 	avoidedSongs: z.array(z.string()),
 	brief: PlaylistFormSchema.pick({
 		prompt: true,
@@ -63,10 +63,32 @@ const StoredDraft = z.object({
 		.optional(),
 });
 
+/** A draft in memory: its songs keep what Spotify and the known set said. */
 export const DraftSchema = StoredDraft.omit({ isLoading: true }).extend({
+	songs: z
+		.array(
+			SongSchema.extend({
+				evidence: EvidenceSchema.optional(),
+				reason: z.string().optional(),
+			}),
+		)
+		.max(100),
 	generation: GenerationSchema,
 });
 export type PlaylistDraft = z.infer<typeof DraftSchema>;
+
+/** A draft and its generation as the database keeps them. */
+export const PersistedDraftSchema = StoredDraft.omit({
+	isLoading: true,
+	remote: true,
+}).extend({ generation: GenerationSchema });
+export type PersistedDraft = z.output<typeof PersistedDraftSchema>;
+
+/** A stored draft as memory holds it, before Spotify's details join its songs. */
+export const fromPersistedDraft = <T extends { songs: PersistedSong[] }>(
+	draft: T,
+) => ({ ...draft, songs: draft.songs.map(fromPersistedSong) });
+
 type Draft = PlaylistDraft;
 
 export function editSongs(
@@ -116,7 +138,7 @@ export function restoreDraft(
 						status: parsed.songs.length ? "kept" : "idle",
 					});
 		const { isLoading: _legacyLoading, ...draft } = parsed;
-		return { ...draft, generation };
+		return { ...fromPersistedDraft(draft), generation };
 	} catch {
 		onInvalid?.(
 			"The saved playlist could not be recovered because its data is invalid.",
@@ -124,6 +146,34 @@ export function restoreDraft(
 		return emptyDraft();
 	}
 }
+
+/**
+ * Familiarity a session was shown, by playlist, slot and recording. It lives
+ * in memory only, so a playlist reopened later shows no familiarity.
+ */
+export type FamiliarityMemory = Map<string, Familiarity>;
+
+/** The draft with the familiarity its session was shown, remembering any it now has. */
+export function recallFamiliarity(
+	memory: FamiliarityMemory,
+	draft: Draft,
+): Draft {
+	let recalled = false;
+	const songs = draft.songs.map((song) => {
+		if (!song.songId) return song;
+		const key = JSON.stringify([draft.id, song.id, song.songId]);
+		if (song.familiarity) memory.set(key, song.familiarity);
+		const familiarity = memory.get(key);
+		if (song.familiarity || !familiarity) return song;
+		recalled = true;
+		return { ...song, familiarity };
+	});
+	return recalled ? { ...draft, songs } : draft;
+}
+
+/** What the browser keeps of a draft; the draft in memory stays whole. */
+export const serializeDraft = (draft: Draft) =>
+	JSON.stringify(StoredDraft.parse(draft));
 
 export function startGeneration(
 	_previous: Draft,

@@ -33,6 +33,9 @@ import {
 	RecommendationsProvider,
 	useRecommendations,
 } from "~/contexts/use-recommendations";
+import { useSeenOnScreen } from "~/hooks/use-seen-on-screen";
+import { useTrackDetails } from "~/hooks/use-track-details";
+import { coverIds, fromPersistedSong } from "~/lib/persisted-song";
 import { cn } from "~/lib/utils";
 import { api } from "~/trpc/react";
 import type { RouterOutputs } from "~/trpc/shared";
@@ -49,6 +52,12 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 	const [displayedPlaylists, setDisplayedPlaylists] =
 		useState(initialPlaylists);
 	const { open } = useSnackbar();
+	// Only the covers of cards near the screen are looked up.
+	const { seen, watch } = useSeenOnScreen();
+	const covers = useTrackDetails(
+		displayedPlaylists.flatMap((playlist) => coverIds(playlist.songs)),
+		seen,
+	);
 
 	const { mutate: deletePlaylist } = api.playlist.deletePlaylist.useMutation({
 		onMutate: (playlist) => {
@@ -79,6 +88,26 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 	return (
 		<PromptBuilderProvider>
 			<RecommendationsProvider>
+				{covers.failed && (
+					<p
+						role="status"
+						className="text-muted-foreground flex flex-wrap items-center justify-center gap-x-3 px-4 text-center text-sm"
+					>
+						{covers.lapsed
+							? "Your Spotify sign-in has lapsed, so covers from Spotify could not load."
+							: "Covers from Spotify could not load right now."}
+						<Button
+							variant="link"
+							size="sm"
+							className="h-auto p-0"
+							disabled={covers.retrying}
+							onClick={covers.retry}
+						>
+							{covers.retrying && <Loader2 className="animate-spin" />}
+							Retry
+						</Button>
+					</p>
+				)}
 				<Carousel
 					id="carousel-container"
 					className="relative mx-auto my-4 w-full max-w-[75vw] sm:my-16"
@@ -139,22 +168,35 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 														{/* Front of the card */}
 														<div
 															id={`front-${playlist.id}`}
+															ref={watch(coverIds(playlist.songs))}
 															className="relative grid size-full grid-cols-2 gap-0"
 															style={{
 																opacity: isFront.includes(playlist.id) ? 0 : 1,
 																transition: "opacity 0.3s",
 															}}
 														>
-															{playlist.songs
-																.filter((song) => song.albumImage)
-																.slice(0, 4)
-																.map((song, index) => (
+															{coverIds(playlist.songs)
+																.flatMap((id) => {
+																	const details = covers.detailsFor(id);
+																	return details.state === "live" &&
+																		details.track.album.image
+																		? [
+																				{
+																					id,
+																					image: details.track.album.image,
+																					album: details.track.album.name,
+																				},
+																			]
+																		: [];
+																})
+																.map((cover, index) => (
 																	<Image
-																		key={song.id}
-																		src={song.albumImage ?? ""}
-																		alt={song.title}
+																		key={cover.id}
+																		src={cover.image}
+																		alt={cover.album}
 																		width={200}
 																		height={200}
+																		unoptimized
 																		className={cn(
 																			"object-cover",
 																			index === 0 && "rounded-tl-[4px]",
@@ -192,6 +234,7 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 																		<ActionsDropdown
 																			playlist={playlist}
 																			deletePlaylist={deletePlaylist}
+																			isGone={covers.knownGone}
 																			onExported={(spotifyPlaylistId) =>
 																				setDisplayedPlaylists((prev) =>
 																					prev.map((p) =>
@@ -277,12 +320,15 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 function ActionsDropdown({
 	playlist,
 	deletePlaylist,
+	isGone,
 	onExported,
 }: {
 	playlist: RouterOutputs["playlist"]["getPlaylists"][number];
 	deletePlaylist: (
 		playlist: RouterOutputs["playlist"]["getPlaylists"][number],
 	) => void;
+	/** Whether Spotify has said it no longer returns the recording. */
+	isGone: (id: string) => boolean;
 	onExported: (spotifyPlaylistId: string) => void;
 }) {
 	const snackbar = useSnackbar();
@@ -323,6 +369,9 @@ function ActionsDropdown({
 	const handleLoad = () => {
 		setCachedPlaylist({
 			...playlist,
+			songs: playlist.songs
+				.map(fromPersistedSong)
+				.sort((a, b) => a.order - b.order),
 			purpose: playlist.purpose ?? undefined,
 			spotifyPlaylistId: playlist.spotifyPlaylistId ?? undefined,
 			isLoading: false,
@@ -342,13 +391,18 @@ function ActionsDropdown({
 	};
 
 	const handleExport = () => {
+		const songIds = playlist.songs
+			.map((song) => song.songId)
+			.filter((id): id is string => id !== null && !isGone(id));
+		if (songIds.length === 0) {
+			snackbar.open("No songs to export!", "error");
+			return;
+		}
 		exportPlaylist({
 			id: playlist.id,
 			name: playlist.name,
 			description: playlist.description,
-			songIds: playlist.songs
-				.map((song) => song.songId)
-				.filter((id): id is string => id !== null),
+			songIds,
 		});
 	};
 

@@ -1,27 +1,21 @@
 import { FatalError, getWorkflowMetadata, RetryableError } from "workflow";
-import { type Intent, IntentSchema } from "~/lib/intent";
+import type { z } from "zod";
+import { IntentSchema } from "~/lib/intent";
 import { readRequestIntent } from "~/server/api/intent";
 import {
-	type Checked,
 	CheckedSchema,
 	checkEvidence,
 	repairChecked,
 	rerankChecked,
 } from "~/server/generation/checking";
-import {
-	type Curated,
-	CuratedSchema,
-	curatePicks,
-} from "~/server/generation/curation";
+import { CuratedSchema, curatePicks } from "~/server/generation/curation";
 import { withNotifications } from "~/server/generation/notifications";
 import { annotateRecording } from "~/server/generation/provenance";
 import {
-	type Research,
 	ResearchSchema,
 	retrieveCandidates,
 } from "~/server/generation/research";
 import {
-	type Resolved,
 	ResolvedSchema,
 	resolveRecordings,
 } from "~/server/generation/resolution";
@@ -45,6 +39,29 @@ async function active(id: string) {
 	return { owner, row, request: row.playlist.contents.request };
 }
 
+/**
+ * A finished stage's output, read back from its checkpoint. Steps pass only
+ * the generation id between them, because the Workflow event log keeps step
+ * arguments and results after the run ends, outside the scrub that clears
+ * Spotify content from finished checkpoints.
+ */
+async function stageOutput<T>(
+	id: string,
+	owner: string,
+	phase:
+		| "intent"
+		| "retrieval"
+		| "curation"
+		| "resolution"
+		| "checking"
+		| "repair",
+	schema: z.ZodType<T>,
+): Promise<T> {
+	const confirmed = await getRunRepository().confirmedStage(id, owner, phase);
+	if (!confirmed) throw new FatalError(`The ${phase} stage has no output`);
+	return schema.parse(confirmed.output);
+}
+
 function stageError(error: unknown): never {
 	if (error instanceof StageBusyError)
 		throw new RetryableError(error.message, { retryAfter: "3m" });
@@ -56,7 +73,7 @@ export async function interpretIntentStep(id: string) {
 	"use step";
 	const { owner, row, request } = await active(id);
 	try {
-		return await executeStage(getRunRepository(), id, owner, {
+		await executeStage(getRunRepository(), id, owner, {
 			phase: "intent",
 			paid: true,
 			schema: IntentSchema.nullable(),
@@ -71,15 +88,18 @@ export async function interpretIntentStep(id: string) {
 	}
 }
 
-export async function retrieveCandidatesStep(
-	id: string,
-	intent: Intent | null,
-) {
+export async function retrieveCandidatesStep(id: string) {
 	"use step";
 	const { owner, row, request } = await active(id);
+	const intent = await stageOutput(
+		id,
+		owner,
+		"intent",
+		IntentSchema.nullable(),
+	);
 	let spotifyToken = "";
 	try {
-		return await executeStage(getRunRepository(), id, owner, {
+		await executeStage(getRunRepository(), id, owner, {
 			phase: "retrieval",
 			paid: true,
 			schema: ResearchSchema,
@@ -102,11 +122,12 @@ export async function retrieveCandidatesStep(
 	}
 }
 
-export async function curatePicksStep(id: string, research: Research) {
+export async function curatePicksStep(id: string) {
 	"use step";
 	const { owner, row, request } = await active(id);
+	const research = await stageOutput(id, owner, "retrieval", ResearchSchema);
 	try {
-		return await executeStage(getRunRepository(), id, owner, {
+		await executeStage(getRunRepository(), id, owner, {
 			phase: "curation",
 			paid: true,
 			schema: CuratedSchema,
@@ -127,16 +148,14 @@ export async function curatePicksStep(id: string, research: Research) {
 	}
 }
 
-export async function resolveRecordingsStep(
-	id: string,
-	research: Research,
-	curated: Curated,
-) {
+export async function resolveRecordingsStep(id: string) {
 	"use step";
 	const { owner, row, request } = await active(id);
+	const research = await stageOutput(id, owner, "retrieval", ResearchSchema);
+	const curated = await stageOutput(id, owner, "curation", CuratedSchema);
 	let token = "";
 	try {
-		return await executeStage(getRunRepository(), id, owner, {
+		await executeStage(getRunRepository(), id, owner, {
 			phase: "resolution",
 			paid: false,
 			schema: ResolvedSchema,
@@ -167,15 +186,13 @@ export async function resolveRecordingsStep(
 	}
 }
 
-export async function checkEvidenceStep(
-	id: string,
-	research: Research,
-	resolved: Resolved,
-) {
+export async function checkEvidenceStep(id: string) {
 	"use step";
 	const { owner, row, request } = await active(id);
+	const research = await stageOutput(id, owner, "retrieval", ResearchSchema);
+	const resolved = await stageOutput(id, owner, "resolution", ResolvedSchema);
 	try {
-		return await executeStage(getRunRepository(), id, owner, {
+		await executeStage(getRunRepository(), id, owner, {
 			phase: "checking",
 			paid: false,
 			schema: CheckedSchema,
@@ -198,16 +215,14 @@ export async function checkEvidenceStep(
 	}
 }
 
-export async function repairRecordingsStep(
-	id: string,
-	research: Research,
-	checked: Checked,
-) {
+export async function repairRecordingsStep(id: string) {
 	"use step";
 	const { owner, row, request } = await active(id);
+	const research = await stageOutput(id, owner, "retrieval", ResearchSchema);
+	const checked = await stageOutput(id, owner, "checking", CheckedSchema);
 	let token = "";
 	try {
-		return await executeStage(getRunRepository(), id, owner, {
+		await executeStage(getRunRepository(), id, owner, {
 			phase: "repair",
 			paid: true,
 			schema: CheckedSchema,
@@ -235,15 +250,13 @@ export async function repairRecordingsStep(
 	}
 }
 
-export async function rerankRecordingsStep(
-	id: string,
-	research: Research,
-	repaired: Checked,
-) {
+export async function rerankRecordingsStep(id: string) {
 	"use step";
 	const { owner, row, request } = await active(id);
+	const research = await stageOutput(id, owner, "retrieval", ResearchSchema);
+	const repaired = await stageOutput(id, owner, "repair", CheckedSchema);
 	try {
-		return await executeStage(getRunRepository(), id, owner, {
+		await executeStage(getRunRepository(), id, owner, {
 			phase: "rerank",
 			paid: true,
 			schema: CheckedSchema,

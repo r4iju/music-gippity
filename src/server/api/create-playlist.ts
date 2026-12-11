@@ -27,7 +27,7 @@ import {
 	curatorSystemPrompt,
 	playlistPrompt,
 } from "~/server/api/engines/common";
-import { gatherEvidence } from "~/server/api/evidence";
+import { evidenceSubject, gatherEvidence } from "~/server/api/evidence";
 import { readRequestIntent } from "~/server/api/intent";
 import { familiarityOf, fetchKnown, type KnownSet } from "~/server/api/known";
 import { type Listener, spotifyListener } from "~/server/api/listener";
@@ -245,13 +245,7 @@ export async function generatePlaylistStream(
 		const key = song.songId;
 		let lookup = evidenceLookups.get(key);
 		if (!lookup) {
-			lookup = gatherEvidence({
-				isrc: song.resolution?.isrc ?? null,
-				title: song.spotifyRecording?.title ?? song.title,
-				artist: song.spotifyRecording?.artists[0] ?? song.artist,
-				album: song.albumTitle ?? null,
-				durationMs: song.spotifyRecording?.durationMs ?? null,
-			});
+			lookup = gatherEvidence(...evidenceSubject(song));
 			evidenceLookups.set(key, lookup);
 		}
 		return lookup;

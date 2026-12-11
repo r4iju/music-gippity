@@ -8,6 +8,8 @@ import {
 	type SearchHit,
 	UNRESOLVED,
 } from "~/lib/resolution";
+import type { TrackDetails } from "~/lib/spotify-details";
+import { createLimiter } from "~/lib/track-lookup";
 import {
 	RateLimitGate,
 	SpotifyApiError,
@@ -352,6 +354,90 @@ export const findSpotifyTrack = async ({
 			: {}),
 	};
 };
+
+function trackDetails(track: Track): TrackDetails | null {
+	if (track.is_playable === false) return null;
+	return {
+		title: track.name,
+		artists: track.artists.map((artist) => artist.name),
+		album: {
+			id: track.album.id,
+			name: track.album.name,
+			image: track.album.images[0]?.url ?? null,
+		},
+	};
+}
+
+/**
+ * Spotify's current details for one recording in the listener's market; null
+ * when Spotify no longer returns it or it does not play there. Spotify's
+ * Developer Terms allow no stored copy, so callers keep the answer only in
+ * memory or the client's query cache.
+ */
+export async function getTrack(
+	id: string,
+	token: string,
+): Promise<TrackDetails | null> {
+	try {
+		const { body } = await spotifyApi<Track>(
+			`/tracks/${encodeURIComponent(id)}?market=${TOKEN_MARKET}`,
+			token,
+		);
+		return trackDetails(body);
+	} catch (error) {
+		if (
+			error instanceof SpotifyApiError &&
+			(error.status === 404 || error.status === 400)
+		)
+			return null;
+		throw error;
+	}
+}
+
+// Spotify's documented maximum for Get Several Tracks.
+export const TRACKS_PER_REQUEST = 50;
+// Get Track answers one recording per call, so the fallback sends a few at once.
+const TRACK_LOOKUPS_IN_FLIGHT = 4;
+
+/**
+ * Spotify's current details for up to 50 recordings in the listener's market,
+ * by the id asked for; null when Spotify no longer returns one or it does not
+ * play there. Where Get Several Tracks is not offered, each recording is
+ * looked up on its own. Spotify's Developer Terms allow no stored copy, so
+ * callers keep the answer only in memory or the client's query cache.
+ */
+export async function getTracks(
+	ids: string[],
+	token: string,
+): Promise<Record<string, TrackDetails | null>> {
+	try {
+		const { body } = await spotifyApi<{ tracks: (Track | null)[] }>(
+			`/tracks?ids=${ids.map(encodeURIComponent).join(",")}&market=${TOKEN_MARKET}`,
+			token,
+		);
+		// Answers come in the order asked, under the asked id even when relinked.
+		return Object.fromEntries(
+			ids.map((id, index) => {
+				const track = body.tracks[index];
+				return [id, track ? trackDetails(track) : null];
+			}),
+		);
+	} catch (error) {
+		if (
+			!(
+				error instanceof SpotifyApiError &&
+				(error.status === 403 || error.status === 404)
+			)
+		)
+			throw error;
+	}
+	const lookUp = createLimiter(TRACK_LOOKUPS_IN_FLIGHT);
+	return Object.fromEntries(
+		await Promise.all(
+			ids.map(async (id) => [id, await lookUp(() => getTrack(id, token))]),
+		),
+	);
+}
 
 interface CreatePlaylistProps {
 	name: string;

@@ -15,10 +15,11 @@ import { gatherEvidence } from "~/server/api/evidence";
 import { otherEngine } from "~/server/api/rerank";
 import type { EvalCase } from "../evals/cases";
 import { judgePlaylist } from "../evals/judge";
-import { fixtureListener } from "../evals/listener";
+import { memoryListener } from "../evals/listener";
 import { summaryRow, TABLE_HEADER } from "../evals/report";
 import { readPlaylistLine, runCase } from "../evals/runner";
 import {
+	type AskedPick,
 	artistOf,
 	deezerTrack,
 	EMPTY_SCENE,
@@ -32,6 +33,7 @@ import {
 	lrclibRecord,
 	musicbrainzArtists,
 	musicbrainzRecording,
+	musicbrainzRecordings,
 	musicbrainzReleases,
 	notFound,
 	OPENAI_USAGE,
@@ -66,6 +68,9 @@ const { POST: recommendations } = await import(
 	"~/app/api/edge/recommendations/route"
 );
 const { POST: replaceSong } = await import("~/app/api/edge/replace-song/route");
+
+// A Deezer answer without an ISRC, matched only by its metadata.
+const NO_ISRC = "";
 
 function geminiPrompt(call: RecordedRequest | undefined): string | undefined {
 	const contents = call?.body.contents as
@@ -633,13 +638,8 @@ describe("playlist generation core", () => {
 					playlistCriteria: [],
 				},
 				"chatgpt",
-				fixtureListener(
-					{
-						takenAt: "2026-09-19T00:00:00Z",
-						savedTracks: [],
-						topTracks: [],
-						recentTracks: [],
-					},
+				memoryListener(
+					{ savedTracks: [], topTracks: [], recentTracks: [] },
 					"SE",
 				),
 			);
@@ -1069,10 +1069,10 @@ describe("playlist generation core", () => {
 			const fake = installFakeFetch({
 				gemini: () => geminiStream(THREE),
 				intent: noVocalsIntent,
-				lrclib: (params) =>
-					params.get("track_name") === "Sunset"
-						? lrclibRecord({ plainLyrics: "Sunset boulevard" })
-						: lrclibRecord({ instrumental: true }),
+				lrclib: (pick) =>
+					pick.title === "Sunset"
+						? lrclibRecord(pick, { plainLyrics: "Sunset boulevard" })
+						: lrclibRecord(pick, { instrumental: true }),
 			});
 			const lines = await readNdjson(
 				await createPlaylist(
@@ -1115,11 +1115,11 @@ describe("playlist generation core", () => {
 							releaseDate: "2010-06-01",
 						},
 					]),
-				musicbrainz: (isrc) =>
-					musicbrainzRecording({
-						mbid: `mb-${isrc}`,
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, {
+						mbid: `mb-${pick.title}`,
 						firstReleaseDate:
-							isrc === "ISRC-sp-Sunset" ? "1984-05-01" : "2010-06-01",
+							pick.title === "Sunset" ? "1984-05-01" : "2010-06-01",
 					}),
 			});
 			const lines = await readNdjson(
@@ -1161,12 +1161,13 @@ describe("playlist generation core", () => {
 							],
 						}),
 					),
-				musicbrainz: (isrc) =>
-					musicbrainzRecording({
-						mbid: `mb-${isrc}`,
-						credits: isrc.includes("sunset")
-							? ["The Midnight", "Daft Punk"]
-							: ["Artist"],
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, {
+						mbid: `mb-${pick.title}`,
+						credits:
+							pick.title === "Sunset"
+								? ["The Midnight", "Daft Punk"]
+								: [pick.artist],
 					}),
 			});
 			const lines = await readNdjson(
@@ -1284,9 +1285,9 @@ describe("playlist generation core", () => {
 							: THREE,
 					),
 				intent: noVocalsIntent,
-				lrclib: (params) =>
-					params.get("track_name") === "Nightcall"
-						? lrclibRecord({ instrumental: true })
+				lrclib: (pick) =>
+					pick.title === "Nightcall"
+						? lrclibRecord(pick, { instrumental: true })
 						: notFound(),
 			});
 			const lines = await readNdjson(
@@ -1316,14 +1317,14 @@ describe("playlist generation core", () => {
 					gemini: () => geminiStream(THREE),
 					intent: noVocalsIntent,
 					musicbrainz: () => new Response("down", { status: 503 }),
-					lrclib: () =>
+					lrclib: (pick) =>
 						new Promise((resolve) =>
 							setTimeout(
-								() => resolve(lrclibRecord({ plainLyrics: "late" })),
+								() => resolve(lrclibRecord(pick, { plainLyrics: "late" })),
 								300,
 							),
 						),
-					deezer: () => deezerTrack({ bpm: 118 }),
+					deezer: (pick) => deezerTrack(pick, { bpm: 118, isrc: NO_ISRC }),
 				});
 				const lines = await readNdjson(
 					await createPlaylist(
@@ -1364,12 +1365,11 @@ describe("playlist generation core", () => {
 					),
 				intent: () =>
 					geminiStream(JSON.stringify({ era: { start: 2008, end: 2012 } })),
-				musicbrainz: (isrc) =>
-					musicbrainzRecording({
-						mbid: `mb-${isrc}`,
-						firstReleaseDate: isrc.includes("sunset")
-							? "1984-05-01"
-							: "2010-06-01",
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, {
+						mbid: `mb-${pick.title}`,
+						firstReleaseDate:
+							pick.title === "Sunset" ? "1984-05-01" : "2010-06-01",
 					}),
 			});
 			const lines = await readNdjson(
@@ -1407,10 +1407,10 @@ describe("playlist generation core", () => {
 						),
 					),
 				intent: noVocalsIntent,
-				lrclib: (params) =>
-					["Sunset", "Brokendate"].includes(params.get("track_name") ?? "")
-						? lrclibRecord({ plainLyrics: "words" })
-						: lrclibRecord({ instrumental: true }),
+				lrclib: (pick) =>
+					["Sunset", "Brokendate"].includes(pick.title)
+						? lrclibRecord(pick, { plainLyrics: "words" })
+						: lrclibRecord(pick, { instrumental: true }),
 			});
 			const lines = await readNdjson(
 				await createPlaylist(
@@ -1429,18 +1429,23 @@ describe("playlist generation core", () => {
 		test("eval judge input and run results include evidence with sources", async () => {
 			const fake = installFakeFetch({
 				openai: () => openaiStream(THREE),
-				lrclib: () => lrclibRecord({ instrumental: true }),
-				musicbrainz: (isrc) =>
-					musicbrainzRecording({
-						mbid: `mb-${isrc}`,
+				lrclib: (pick) => lrclibRecord(pick, { instrumental: true }),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, {
+						mbid: `mb-${pick.title}`,
 						firstReleaseDate: "2011-03-01",
 						country: "FR",
 					}),
 				listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 4200),
 				lastfm: () =>
 					lastfmTrack({ tags: ["synthwave", "electronic"], listeners: 90000 }),
-				deezer: () =>
-					deezerTrack({ bpm: 96, gain: -8.1, titleVersion: "(Original Mix)" }),
+				deezer: (pick) =>
+					deezerTrack(pick, {
+						isrc: NO_ISRC,
+						bpm: 96,
+						gain: -8.1,
+						titleVersion: "(Original Mix)",
+					}),
 			});
 			const result = await runCase(
 				{
@@ -1457,7 +1462,7 @@ describe("playlist generation core", () => {
 			expect(result.songs[0]?.evidence).toEqual({
 				firstReleaseYear: { value: 2011, source: "musicbrainz" },
 				artistCountry: { value: "FR", source: "musicbrainz" },
-				credits: { value: ["Artist"], source: "musicbrainz" },
+				credits: { value: ["Kavinsky"], source: "musicbrainz" },
 				instrumental: { value: true, source: "lrclib" },
 				tempo: { value: 96, source: "deezer" },
 				gain: { value: -8.1, source: "deezer" },
@@ -1470,6 +1475,13 @@ describe("playlist generation core", () => {
 					deezer: "ok",
 					lastfm: "ok",
 					listenbrainz: "ok",
+				},
+				matchedBy: {
+					musicbrainz: "metadata",
+					lrclib: "metadata",
+					deezer: "metadata",
+					lastfm: "metadata",
+					listenbrainz: "metadata",
 				},
 			});
 			expect(result.repairs).toEqual([]);
@@ -1509,7 +1521,8 @@ describe("playlist generation core", () => {
 		test("Last.fm counts listeners when ListenBrainz has none, with its source", async () => {
 			installFakeFetch({
 				openai: () => openaiStream(TWO),
-				musicbrainz: (isrc) => musicbrainzRecording({ mbid: `mb-${isrc}` }),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
 				listenbrainz: () => Response.json([]),
 				lastfm: lastfmCounts,
 			});
@@ -1547,7 +1560,8 @@ describe("playlist generation core", () => {
 		test("a Last.fm count wins over ListenBrainz's", async () => {
 			installFakeFetch({
 				openai: () => openaiStream(TWO),
-				musicbrainz: (isrc) => musicbrainzRecording({ mbid: `mb-${isrc}` }),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
 				listenbrainz: (mbids) =>
 					listenbrainzPopularity(mbids[0] ?? "", LISTENBRAINZ),
 				lastfm: lastfmCounts,
@@ -1563,7 +1577,8 @@ describe("playlist generation core", () => {
 		test("ListenBrainz counts listeners when Last.fm has no record, judged by its own threshold", async () => {
 			installFakeFetch({
 				openai: () => openaiStream(TWO),
-				musicbrainz: (isrc) => musicbrainzRecording({ mbid: `mb-${isrc}` }),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
 				listenbrainz: (mbids) =>
 					listenbrainzPopularity(mbids[0] ?? "", LISTENBRAINZ),
 				lastfm: () => Response.json({ error: 6, message: "Track not found" }),
@@ -1579,11 +1594,13 @@ describe("playlist generation core", () => {
 		test("Deezer's rank counts listeners when neither Last.fm nor ListenBrainz does, judged by its own threshold", async () => {
 			const fake = installFakeFetch({
 				openai: () => openaiStream(TWO),
-				musicbrainz: (isrc) => musicbrainzRecording({ mbid: `mb-${isrc}` }),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
 				listenbrainz: () => Response.json([]),
-				deezer: (isrc) =>
-					deezerTrack({
-						rank: isrc.includes("kavinsky") ? DEEZER : DEEZER - 1,
+				deezer: (pick) =>
+					deezerTrack(pick, {
+						isrc: NO_ISRC,
+						rank: pick.artist === "Kavinsky" ? DEEZER : DEEZER - 1,
 					}),
 			});
 			const result = await runCase(CASE, "chatgpt");
@@ -1598,14 +1615,19 @@ describe("playlist generation core", () => {
 				mainstream: 1,
 				unknown: 0,
 			});
-			// The rank rides on the lookup that reads tempo and gain.
-			expect(providerCalls(fake, "api.deezer.com")).toHaveLength(2);
+			// The rank comes with the search; only the matched track's own
+			// record, read for tempo and gain, adds a call.
+			expect(
+				providerCalls(fake, "api.deezer.com")
+					.map((r) => new URL(r.url).pathname)
+					.sort(),
+			).toEqual(["/search", "/search", "/track/1", "/track/1"]);
 		});
 
 		test("Last.fm, then ListenBrainz, wins over Deezer's rank", async () => {
-			const deezer = () => deezerTrack({ rank: DEEZER });
-			const musicbrainz = (isrc: string) =>
-				musicbrainzRecording({ mbid: `mb-${isrc}` });
+			const deezer = (pick: AskedPick) => deezerTrack(pick, { rank: DEEZER });
+			const musicbrainz = (pick: AskedPick) =>
+				musicbrainzRecording(pick, { mbid: `mb-${pick.title}` });
 			installFakeFetch({
 				openai: () => openaiStream(TWO),
 				musicbrainz,
@@ -1638,7 +1660,8 @@ describe("playlist generation core", () => {
 			]) {
 				installFakeFetch({
 					openai: () => openaiStream(TWO),
-					musicbrainz: (isrc) => musicbrainzRecording({ mbid: `mb-${isrc}` }),
+					musicbrainz: (pick) =>
+						musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
 					listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 42),
 					lastfm,
 				});
@@ -1651,13 +1674,7 @@ describe("playlist generation core", () => {
 		});
 
 		test("a suffixed title is also asked under its base title, and the larger count wins", async () => {
-			const ref = {
-				isrc: null,
-				title: "Tides - 2022 Remaster",
-				artist: "Arovane",
-				album: null,
-				durationMs: null,
-			};
+			const pick = { artist: "Arovane", title: "Tides - 2022 Remaster" };
 			const counted = async (counts: Record<string, number>) => {
 				const fake = installFakeFetch({
 					lastfm: (params) =>
@@ -1666,7 +1683,13 @@ describe("playlist generation core", () => {
 							listeners: counts[params.get("track") ?? ""] ?? 0,
 						}),
 				});
-				const evidence = await gatherEvidence(ref);
+				const evidence = await gatherEvidence(pick, {
+					isrc: null,
+					artists: [pick.artist],
+					title: pick.title,
+					album: null,
+					durationMs: null,
+				});
 				const asked = providerCalls(fake, "ws.audioscrobbler.com").map((r) =>
 					new URL(r.url).searchParams.get("track"),
 				);
@@ -1696,16 +1719,16 @@ describe("playlist generation core", () => {
 		});
 
 		test("Last.fm answers are read by their error code and shape", async () => {
-			const ref = {
-				isrc: null,
-				title: "Nightcall",
-				artist: "Kavinsky",
-				album: null,
-				durationMs: null,
-			};
+			const pick = { artist: "Kavinsky", title: "Nightcall" };
 			const lastfmFor = async (lastfm: () => Response) => {
 				installFakeFetch({ lastfm });
-				const evidence = await gatherEvidence(ref);
+				const evidence = await gatherEvidence(pick, {
+					isrc: null,
+					artists: [pick.artist],
+					title: pick.title,
+					album: null,
+					durationMs: null,
+				});
 				return [evidence.sources.lastfm, evidence.tags, evidence.listeners];
 			};
 			expect(
@@ -1734,10 +1757,127 @@ describe("playlist generation core", () => {
 			).toEqual(["unknown", null, null]);
 		});
 
+		test("a drifted recording takes evidence only from answers matched to it, by ISRC where one is shared", async () => {
+			const pick = { artist: "Kavinsky", title: "Nightcall" };
+			const fake = installFakeFetch({
+				musicbrainz: (asked) =>
+					musicbrainzRecordings([
+						{
+							mbid: "mb-original",
+							title: asked.title,
+							credits: [asked.artist],
+							isrcs: ["FRORIGINAL1"],
+							firstReleaseDate: "2010-11-01",
+						},
+						{
+							mbid: "mb-live",
+							title: "Nightcall (live)",
+							credits: [asked.artist],
+							isrcs: ["FRLIVE1"],
+							firstReleaseDate: "2014-05-01",
+						},
+					]),
+				listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 42),
+				deezer: (asked) =>
+					deezerTrack(asked, {
+						isrc: "FRORIGINAL1",
+						bpm: 92,
+					}),
+				lrclib: (asked) => lrclibRecord(asked, { plainLyrics: "words" }),
+				lastfm: () => lastfmTrack({ tags: ["synthwave"], listeners: 900000 }),
+			});
+			const evidence = await gatherEvidence(pick, {
+				isrc: "FRLIVE1",
+				title: "Nightcall - Live",
+				artists: ["Kavinsky"],
+				album: "Live",
+				durationMs: 300000,
+			});
+			expect(
+				providerCalls(fake, "api.listenbrainz.org").map((r) => r.body),
+			).toEqual([{ recording_mbids: ["mb-live"] }]);
+			expect(evidence).toMatchObject({
+				firstReleaseYear: { value: 2014, source: "musicbrainz" },
+				instrumental: null,
+				tempo: null,
+				tags: null,
+				listeners: { value: 42, source: "listenbrainz" },
+				sources: {
+					musicbrainz: "ok",
+					lrclib: "unknown",
+					deezer: "unknown",
+					lastfm: "unknown",
+					listenbrainz: "ok",
+				},
+				matchedBy: { musicbrainz: "isrc", listenbrainz: "isrc" },
+			});
+		});
+
+		test("an answer whose ISRC differs from the recording's is not matched by its metadata", async () => {
+			const pick = { artist: "Kavinsky", title: "Nightcall" };
+			installFakeFetch({
+				musicbrainz: (asked) =>
+					musicbrainzRecordings([
+						{
+							title: asked.title,
+							credits: [asked.artist],
+							isrcs: ["FROTHER1"],
+							firstReleaseDate: "2005-01-01",
+						},
+					]),
+			});
+			const evidence = await gatherEvidence(pick, {
+				isrc: "FRRESOLVED1",
+				title: "Nightcall",
+				artists: ["Kavinsky"],
+				album: null,
+				durationMs: null,
+			});
+			expect(evidence.sources.musicbrainz).toBe("unknown");
+			expect(evidence.firstReleaseYear).toBeNull();
+		});
+
+		test("a remix is matched only by an answer naming the same remix", async () => {
+			const pick = { artist: "Kavinsky", title: "Nightcall" };
+			installFakeFetch({
+				musicbrainz: (asked) =>
+					musicbrainzRecordings([
+						{
+							title: "Nightcall (Venue B Remix)",
+							credits: [asked.artist],
+							firstReleaseDate: "2005-01-01",
+						},
+						{
+							title: "Nightcall - Second Remix",
+							credits: [asked.artist],
+							firstReleaseDate: "2008-01-01",
+						},
+						{
+							title: "Nightcall (Venue A Remix)",
+							credits: [asked.artist],
+							firstReleaseDate: "2012-01-01",
+						},
+					]),
+			});
+			const evidence = await gatherEvidence(pick, {
+				isrc: null,
+				title: "Nightcall - Venue A Remix",
+				artists: ["Kavinsky"],
+				album: null,
+				durationMs: null,
+			});
+			expect(evidence.firstReleaseYear).toEqual({
+				value: 2012,
+				source: "musicbrainz",
+			});
+			expect(evidence.matchedBy?.musicbrainz).toBe("metadata");
+		});
+
 		test("a recording neither source counts is reported as unknown, apart from mainstream", async () => {
 			installFakeFetch({
 				openai: () => openaiStream(TWO),
-				musicbrainz: (isrc) => musicbrainzRecording({ mbid: `mb-${isrc}` }),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
 				listenbrainz: () => Response.json([]),
 				lastfm: () => Response.json({ error: 6, message: "Track not found" }),
 			});
@@ -2224,12 +2364,11 @@ describe("playlist generation core", () => {
 				const { fake, lines, event } = await run({
 					...thin,
 					// Released inside the widened era but outside the brief's.
-					musicbrainz: (isrc) =>
-						musicbrainzRecording({
-							mbid: `mb-${isrc}`,
-							firstReleaseDate: isrc.toLowerCase().includes("midnight")
-								? "1991-01-01"
-								: "1985-01-01",
+					musicbrainz: (pick) =>
+						musicbrainzRecording(pick, {
+							mbid: `mb-${pick.title}`,
+							firstReleaseDate:
+								pick.artist === "The Midnight" ? "1991-01-01" : "1985-01-01",
 						}),
 				});
 				expect(fake.scenePlans).toHaveLength(2);
@@ -3557,9 +3696,8 @@ describe("playlist generation core", () => {
 						...playlistBody("gemini"),
 						trackCount: 4,
 					}),
-					fixtureListener(
+					memoryListener(
 						{
-							takenAt: "2026-09-19T00:00:00Z",
 							savedTracks: [
 								{ id: "id-Kavinsky", isrc: null, artists: ["Kavinsky"] },
 							],
@@ -3864,10 +4002,10 @@ describe("playlist generation core", () => {
 					),
 				spotify,
 				library: knowsTracks("Alpha", "Bravo", "Golf"),
-				lrclib: (params) =>
-					["Charlie", "India"].includes(params.get("artist_name") ?? "")
-						? lrclibRecord({ plainLyrics: "words" })
-						: lrclibRecord({ instrumental: true }),
+				lrclib: (pick) =>
+					["Charlie", "India"].includes(pick.artist)
+						? lrclibRecord(pick, { plainLyrics: "words" })
+						: lrclibRecord(pick, { instrumental: true }),
 			});
 			const lines = await create("discover", "Synthwave with no vocals");
 			// Repair puts known Golf in Charlie's slot; the budget then swaps it
@@ -4313,7 +4451,11 @@ describe("playlist generation core", () => {
 				gemini: () => geminiStream(curate("Golf", "Hotel")),
 				spotify,
 				lastfm: listeners({ Golf: HIT, Hotel: HIT }),
-				deezer: () => deezerTrack({ rank: MAINSTREAM_LISTENERS.deezer }),
+				deezer: (pick) =>
+					deezerTrack(pick, {
+						isrc: NO_ISRC,
+						rank: MAINSTREAM_LISTENERS.deezer,
+					}),
 			});
 			const lines = await create({ purpose: "room" });
 			expect(slots(lines).map((s) => [s.artist, s.origin])).toEqual(
@@ -4369,7 +4511,8 @@ describe("playlist generation core", () => {
 			installFakeFetch({
 				gemini: () => geminiStream(curate("Golf", "Hotel")),
 				spotify,
-				musicbrainz: (isrc) => musicbrainzRecording({ mbid: `mb-${isrc}` }),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
 				listenbrainz: (mbids) =>
 					mbids[0]?.includes("Charlie")
 						? listenbrainzPopularity(mbids[0], LB - 100)
@@ -5438,6 +5581,18 @@ describe("Spotify export", () => {
 				body: { uris: ["spotify:track:a", "spotify:track:b"] },
 			},
 		]);
+
+		// With every recording gone there is nothing to export, so Spotify is
+		// never asked to create an empty playlist.
+		calls.length = 0;
+		await expect(
+			caller.exportPlaylist({
+				name: "Late Night Drive",
+				description: "Synths for empty highways.",
+				songIds: [],
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(calls).toEqual([]);
 	});
 });
 

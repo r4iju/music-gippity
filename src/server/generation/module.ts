@@ -3,6 +3,7 @@ import type { PlaylistFormInput } from "~/app/dashboard/create-playlist/playlist
 import type { GenerationNotification } from "~/lib/generation-notification";
 import type * as schema from "~/server/schema";
 import { generationEvent } from "./diagnostics";
+import { withFamiliarity } from "./familiarity";
 import { recoverGenerations } from "./recovery";
 import { GenerationRepository } from "./repository";
 import { RunRepository } from "./run-repository";
@@ -12,7 +13,7 @@ export class GenerationModule {
 	private legacy: GenerationRepository;
 	private runs: RunRepository;
 	constructor(
-		db: LibSQLDatabase<typeof schema>,
+		private db: LibSQLDatabase<typeof schema>,
 		private start: (id: string) => Promise<unknown>,
 		private startLegacy?: (id: string) => Promise<unknown>,
 		private stream?: (
@@ -52,7 +53,7 @@ export class GenerationModule {
 	}
 	async observe(userId: string, id: string) {
 		const snapshot = await this.runs.read(userId, id);
-		if (snapshot) return snapshot;
+		if (snapshot) return withFamiliarity(this.db, snapshot);
 		const legacy = await this.legacy.read(userId, id);
 		if (legacy?.playlist.generation.status === "queued") {
 			try {

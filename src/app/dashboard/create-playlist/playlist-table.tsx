@@ -10,6 +10,7 @@ import {
 	X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
+import { signIn } from "next-auth/react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { AiCuratorLabel } from "~/components/ai-curator-label";
 import { useSnackbar } from "~/components/snackbar";
@@ -34,10 +35,12 @@ import {
 	DropdownMenuTrigger,
 } from "~/components/ui/dropdown-menu";
 import { AudioProvider } from "~/contexts/audio-provider";
-import { usePlaylist } from "~/contexts/playlist-provider";
+import { type Song, usePlaylist } from "~/contexts/playlist-provider";
 import { usePromptBuilder } from "~/contexts/prompt-builder-provider";
 import { useOnboarding } from "~/contexts/step-provider";
 import { useRecommendations } from "~/contexts/use-recommendations";
+import { useSeenOnScreen } from "~/hooks/use-seen-on-screen";
+import { useTrackDetails } from "~/hooks/use-track-details";
 import { isGenerating } from "~/lib/generation-snapshot";
 import { PURPOSE } from "~/lib/purpose";
 import { cn } from "~/lib/utils";
@@ -100,8 +103,23 @@ export default function PlaylistTable() {
 		}
 	}, [playlist.description]);
 
+	// A slot known by its Spotify id alone shows Spotify's current details,
+	// fetched once its row nears the screen; a generation's own songs still
+	// carry theirs.
+	const { seen, watch } = useSeenOnScreen();
+	const spotify = useTrackDetails(
+		playlist.songs.flatMap((song) =>
+			song.songId && !song.spotifyRecording ? [song.songId] : [],
+		),
+		seen,
+	);
+	const detailsOf = (song: Song) =>
+		song.songId && !song.spotifyRecording
+			? spotify.detailsFor(song.songId)
+			: undefined;
+
 	const allSongIds = playlist.songs.flatMap((song) =>
-		song.songId ? [song.songId] : [],
+		song.songId && detailsOf(song)?.state !== "gone" ? [song.songId] : [],
 	);
 
 	// The brief may have been edited at step 6, so the one that actually
@@ -122,15 +140,18 @@ export default function PlaylistTable() {
 			snackbar.open("Playlist already exported!", "info");
 			return;
 		}
-		if (allSongIds.length === 0) {
+		const songIds = allSongIds.filter((id) => !spotify.knownGone(id));
+		if (songIds.length === 0) {
 			snackbar.open("No songs to export!", "error");
 			return;
 		}
 		exportPlaylist(
 			{
+				// A saved playlist is linked to its export; a draft matches no row.
+				id: playlist.id,
 				name: playlist.name,
 				description: playlist.description,
-				songIds: allSongIds,
+				songIds,
 			},
 			{
 				onSuccess: (created) => {
@@ -418,6 +439,42 @@ export default function PlaylistTable() {
 				/>
 			)}
 
+			{spotify.failed && (
+				<div
+					role="status"
+					className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+				>
+					<span>
+						{spotify.lapsed
+							? "Your Spotify sign-in has lapsed, so track details from Spotify could not load."
+							: "Track details from Spotify could not load right now."}{" "}
+						Your tracks and their Spotify links are still here.
+					</span>
+					<span className="flex items-center gap-3">
+						{spotify.lapsed && (
+							<Button
+								variant="link"
+								size="sm"
+								className="h-auto p-0"
+								onClick={() => void signIn("spotify")}
+							>
+								Sign in again
+							</Button>
+						)}
+						<Button
+							variant="link"
+							size="sm"
+							className="h-auto p-0"
+							disabled={spotify.retrying}
+							onClick={spotify.retry}
+						>
+							{spotify.retrying && <Loader2 className="animate-spin" />}
+							Retry
+						</Button>
+					</span>
+				</div>
+			)}
+
 			{rowCount > 0 && (
 				<section aria-label="Tracks" className="flex flex-col">
 					<div
@@ -472,10 +529,16 @@ export default function PlaylistTable() {
 											}}
 											className="w-full touch-pan-y overflow-hidden"
 											key={song ? song.id : `skeleton-${i}`}
+											ref={
+												song?.songId && !song.spotifyRecording
+													? watch([song.songId])
+													: undefined
+											}
 										>
 											{song && ("songId" in song || !playlist.isLoading) ? (
 												<SongPreview
 													song={song}
+													details={detailsOf(song)}
 													position={i + 1}
 													editable={!playlist.isLoading}
 													onDelete={() => removeSong(song.id)}

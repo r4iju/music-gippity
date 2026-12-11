@@ -2,16 +2,32 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { ENGINE_IDS } from "~/lib/engines";
 import { IntentSchema } from "~/lib/intent";
+import { PersistedSongSchema } from "~/lib/persisted-song";
 import { PURPOSES } from "~/lib/purpose";
 import {
 	addTracksToPlaylist,
 	createSpotifyPlaylist,
 	findSpotifyTrack,
+	getTracks,
 	pauseTrack,
 	playTrack,
+	SpotifyApiError,
+	TRACKS_PER_REQUEST,
 } from "~/server/api/spotify";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { logger } from "~/utils";
+
+// A lapsed sign-in is fixed by signing in again; anything else by retrying.
+function lookupFailure(error: unknown) {
+	const lapsed = error instanceof SpotifyApiError && error.status === 401;
+	return new TRPCError({
+		code: lapsed ? "UNAUTHORIZED" : "SERVICE_UNAVAILABLE",
+		message: lapsed
+			? "Your Spotify sign-in has lapsed."
+			: "Spotify is not answering right now.",
+		cause: error,
+	});
+}
 
 export const playlistRouter = createTRPCRouter({
 	findSpotifySong: protectedProcedure
@@ -44,7 +60,8 @@ export const playlistRouter = createTRPCRouter({
 				id: z.string().optional(),
 				name: z.string(),
 				description: z.string(),
-				songIds: z.array(z.string()),
+				// Spotify would be left holding an empty playlist.
+				songIds: z.array(z.string()).min(1),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -65,7 +82,12 @@ export const playlistRouter = createTRPCRouter({
 						isExported: true,
 						spotifyPlaylistId: playlist.id,
 					})
-					.where(ctx.op.eq(ctx.schema.playlists.id, input.id));
+					.where(
+						ctx.op.and(
+							ctx.op.eq(ctx.schema.playlists.id, input.id),
+							ctx.op.eq(ctx.schema.playlists.userId, ctx.session.user.id),
+						),
+					);
 			}
 			logger.info("created playlist and added tracks");
 			return playlist;
@@ -123,6 +145,23 @@ export const playlistRouter = createTRPCRouter({
 			return playlists;
 		}),
 
+	/** Spotify's current details for the recordings on screen, with the listener's token. */
+	tracks: protectedProcedure
+		.input(
+			z.object({
+				ids: z.array(z.string().min(1)).min(1).max(TRACKS_PER_REQUEST),
+			}),
+		)
+		.query(async ({ input, ctx }) => {
+			try {
+				return {
+					tracks: await getTracks(input.ids, ctx.session.user.accessToken),
+				};
+			} catch (error) {
+				throw lookupFailure(error);
+			}
+		}),
+
 	deletePlaylist: protectedProcedure
 		.input(z.object({ id: z.string() }))
 		.mutation(async ({ input, ctx }) => {
@@ -159,18 +198,7 @@ export const playlistRouter = createTRPCRouter({
 				selectedEngine: z.enum(ENGINE_IDS),
 				intent: IntentSchema.nullable().default(null),
 				purpose: z.enum(PURPOSES).nullable().default(null),
-				songs: z.array(
-					z.object({
-						id: z.string(),
-						songId: z.string().optional().nullable(),
-						artist: z.string(),
-						title: z.string(),
-						albumTitle: z.string().optional().nullable(),
-						albumImage: z.string().optional().nullable(),
-						albumYear: z.number().optional().nullable(),
-						order: z.number(),
-					}), // ts maging to check if this satisfies Song type
-				),
+				songs: z.array(PersistedSongSchema).max(100),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -205,16 +233,9 @@ export const playlistRouter = createTRPCRouter({
 					message: "Playlist ID not generated?",
 				});
 			}
-			await ctx.drizzle.insert(ctx.schema.songs).values(
-				input.songs.map((song) => ({
-					...song,
-					// all optional values shall be null
-					songId: song.songId ?? null,
-					albumImage: song.albumImage ?? null,
-					albumYear: song.albumYear ?? null,
-					playlistId: playlistId,
-				})),
-			);
+			await ctx.drizzle
+				.insert(ctx.schema.songs)
+				.values(input.songs.map((song) => ({ ...song, playlistId })));
 			logger.info("Playlist marked as saved for later:", input.name);
 			return { success: true };
 		}),

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type Client, createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { emptyDraft } from "~/lib/playlist-generation";
+import { emptyDraft, PersistedDraftSchema } from "~/lib/playlist-generation";
 import { accountRouter } from "~/server/api/routers/account";
 import { createCallerFactory } from "~/server/api/trpc";
 import * as schema from "~/server/schema";
@@ -15,6 +15,7 @@ const MIGRATIONS = [
 	"0005_generation_checkpoints",
 	"0006_wise_blazing_skull",
 	"0007_drop_song_preview_url",
+	"0008_song_persisted_fields",
 ];
 
 const USER_TABLES = [
@@ -100,14 +101,17 @@ async function seedUser(db: ReturnType<typeof drizzle>, userId: string) {
 	await db.insert(schema.playlistGenerations).values({
 		id: `generation-${userId}`,
 		userId,
-		state: emptyDraft(),
+		state: PersistedDraftSchema.parse(emptyDraft()),
 		createdAt: now,
 		updatedAt: now,
 	});
 	await db.insert(schema.playlistDrafts).values({
 		id: `draft-${userId}`,
 		userId,
-		contents: { ...emptyDraft(), id: `draft-${userId}` },
+		contents: PersistedDraftSchema.parse({
+			...emptyDraft(),
+			id: `draft-${userId}`,
+		}),
 		createdAt: now,
 		updatedAt: now,
 	});

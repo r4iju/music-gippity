@@ -33,17 +33,39 @@ export interface FakeProviders {
 	topTracks: (range: string) => Response;
 	/** Recently played, GET /v1/me/player/recently-played. */
 	recent: () => Response;
-	/** Evidence providers receive their lookup key; by default every record is unknown. */
-	musicbrainz: (isrc: string) => Response | Promise<Response>;
+	/** Get Track, GET /v1/tracks/{id}; by default Spotify knows no such recording. */
+	track: (id: string, market: string | null) => Response | Promise<Response>;
+	/**
+	 * Get Several Tracks, GET /v1/tracks?ids=; by default each id is answered
+	 * as Get Track answers it, and one Spotify does not know is null.
+	 */
+	tracks: (
+		ids: string[],
+		market: string | null,
+	) => Response | Promise<Response>;
+	/**
+	 * Evidence providers receive what they were asked about, the pick; by
+	 * default they know no record. A MusicBrainz recording search, in its
+	 * ws/2 JSON shape.
+	 */
+	musicbrainz: (pick: AskedPick) => Response | Promise<Response>;
 	/** MusicBrainz artist and release searches; by default they find nothing. */
 	musicbrainzSearch: (
 		entity: "artist" | "release",
 		query: string,
 	) => Response | Promise<Response>;
-	lrclib: (params: URLSearchParams) => Response | Promise<Response>;
-	deezer: (isrc: string) => Response | Promise<Response>;
+	/** An LRCLIB search, answered with a list of records. */
+	lrclib: (pick: AskedPick) => Response | Promise<Response>;
+	/** A Deezer plain-text search, read like a plain-text Spotify query. */
+	deezer: (pick: AskedPick) => Response | Promise<Response>;
 	lastfm: (params: URLSearchParams) => Response | Promise<Response>;
 	listenbrainz: (mbids: string[]) => Response | Promise<Response>;
+}
+
+/** The artist and title an open database was asked about. */
+export interface AskedPick {
+	artist: string;
+	title: string;
 }
 
 /** What a widened scene-plan request adds to the plan request. */
@@ -81,62 +103,126 @@ export function musicbrainzReleases(credits: { id: string; name: string }[][]) {
 	});
 }
 
-/** A MusicBrainz ISRC lookup with one recording, in the ws/2 JSON shape. */
-export function musicbrainzRecording({
-	mbid = "mb-1",
-	firstReleaseDate = "2010-01-01",
-	country = "FR",
-	credits = ["Artist"],
-}: {
+export interface FakeMusicBrainzRecording {
 	mbid?: string;
+	title: string;
+	credits: string[];
+	isrcs?: string[];
+	lengthMs?: number;
 	firstReleaseDate?: string;
+	/** Each credited artist's country, which only an artist lookup returns. */
 	country?: string;
-	credits?: string[];
-} = {}) {
+}
+
+/** A MusicBrainz recording search result, in the ws/2 JSON shape. */
+export function musicbrainzRecordings(recordings: FakeMusicBrainzRecording[]) {
 	return json({
-		recordings: [
-			{
-				id: mbid,
-				title: "Recording",
-				"first-release-date": firstReleaseDate,
-				"artist-credit": credits.map((name, i) => ({
+		count: recordings.length,
+		recordings: recordings.map((recording, r) => ({
+			id: recording.mbid ?? `mb-${r + 1}`,
+			title: recording.title,
+			...(recording.lengthMs ? { length: recording.lengthMs } : {}),
+			"first-release-date": recording.firstReleaseDate ?? "2010-01-01",
+			...(recording.isrcs ? { isrcs: recording.isrcs } : {}),
+			"artist-credit": recording.credits.map((name, i) => ({
+				name,
+				artist: {
+					id: `artist-${name.replace(/\W+/g, "-").toLowerCase()}-${i + 1}`,
 					name,
-					artist: { id: `artist-${i + 1}`, name, country },
-				})),
-			},
-		],
+					...(recording.country ? { country: recording.country } : {}),
+				},
+			})),
+		})),
 	});
 }
 
-/** An LRCLIB record; lyrics text means the recording is sung. */
-export function lrclibRecord({
-	instrumental = false,
-	plainLyrics = "",
-}: {
-	instrumental?: boolean;
-	plainLyrics?: string;
-} = {}) {
-	return json({
-		id: 1,
-		instrumental,
-		plainLyrics: instrumental ? null : plainLyrics || null,
-		syncedLyrics: null,
-		duration: 240,
-	});
+/** One recording of the pick asked about, credited to its artist unless told otherwise. */
+export function musicbrainzRecording(
+	pick: AskedPick,
+	{
+		firstReleaseDate = "2010-01-01",
+		country = "FR",
+		...rest
+	}: Partial<FakeMusicBrainzRecording> = {},
+) {
+	return musicbrainzRecordings([
+		{
+			title: pick.title,
+			credits: [pick.artist],
+			firstReleaseDate,
+			country,
+			...rest,
+		},
+	]);
 }
 
-export function deezerTrack({
-	bpm = 120,
-	gain = -7.5,
-	titleVersion = "",
-	rank = 1000,
-}: {
+/** An LRCLIB search answer with one record of the pick; lyrics text means it is sung. */
+export function lrclibRecord(
+	pick: AskedPick,
+	{
+		instrumental = false,
+		plainLyrics = "",
+		durationSeconds = 240,
+	}: {
+		instrumental?: boolean;
+		plainLyrics?: string;
+		durationSeconds?: number;
+	} = {},
+) {
+	return json([
+		{
+			id: 1,
+			trackName: pick.title,
+			artistName: pick.artist,
+			albumName: "Album",
+			duration: durationSeconds,
+			instrumental,
+			plainLyrics: instrumental ? null : plainLyrics || null,
+			syncedLyrics: null,
+		},
+	]);
+}
+
+export interface FakeDeezerTrack {
+	id?: number;
+	artist: string;
+	title: string;
+	isrc?: string;
+	durationSeconds?: number;
 	bpm?: number;
 	gain?: number;
 	titleVersion?: string;
 	rank?: number;
-} = {}) {
-	return json({ id: 1, bpm, gain, title_version: titleVersion, rank });
+}
+
+/**
+ * A Deezer search answer. Tempo and gain are only in a track's own record,
+ * which the fake serves by id from the tracks its searches returned.
+ */
+export function deezerTracks(tracks: FakeDeezerTrack[]) {
+	return json({
+		data: tracks.map((track, i) => ({
+			id: track.id ?? i + 1,
+			title: track.title,
+			title_version: track.titleVersion ?? "",
+			isrc: track.isrc ?? `DZ${i + 1}`,
+			duration: track.durationSeconds ?? 240,
+			rank: track.rank ?? 1000,
+			bpm: track.bpm ?? 120,
+			gain: track.gain ?? -7.5,
+			artist: { name: track.artist },
+			album: { title: "Album" },
+		})),
+		total: tracks.length,
+	});
+}
+
+/** A Deezer search answer with one track of the pick. */
+export function deezerTrack(
+	pick: AskedPick,
+	options: Omit<FakeDeezerTrack, "artist" | "title"> = {},
+) {
+	return deezerTracks([{ ...pick, ...options }]);
 }
 
 /** A Last.fm track.getInfo answer; Last.fm sends counts as strings. */
@@ -439,6 +525,18 @@ export function installFakeFetch(
 		library: overrides.library ?? (() => savedTracks([])),
 		topTracks: overrides.topTracks ?? (() => topTracks([])),
 		recent: overrides.recent ?? (() => recentlyPlayed([])),
+		track: overrides.track ?? notFound,
+		tracks:
+			overrides.tracks ??
+			(async (ids, market) =>
+				json({
+					tracks: await Promise.all(
+						ids.map(async (id) => {
+							const answer = await fake.track(id, market);
+							return answer.ok ? answer.json() : null;
+						}),
+					),
+				})),
 		musicbrainz: overrides.musicbrainz ?? notFound,
 		musicbrainzSearch:
 			overrides.musicbrainzSearch ??
@@ -456,6 +554,20 @@ export function installFakeFetch(
 			widen?: WidenRequest;
 		};
 		return fake.scene(request.brief, request.widen);
+	};
+
+	// What the fake open databases said in searches, for their lookups by
+	// the identifiers they issued.
+	const musicbrainzArtists = new Map<string, unknown>();
+	const deezerCatalogue = new Map<string, unknown>();
+	const searched = async (
+		answer: Response | Promise<Response>,
+		remember: (body: unknown) => unknown,
+	) => {
+		const response = await answer;
+		if (!response.ok) return response;
+		const body = remember(await response.json());
+		return json(body, response.status);
 	};
 
 	const respond = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -497,18 +609,70 @@ export function installFakeFetch(
 			if (pathname === "/v1/me/top/tracks")
 				return fake.topTracks(searchParams.get("time_range") ?? "");
 			if (pathname === "/v1/me/player/recently-played") return fake.recent();
+			const track = /^\/v1\/tracks\/([^/]+)$/.exec(pathname)?.[1];
+			if (track) return fake.track(track, searchParams.get("market"));
+			if (pathname === "/v1/tracks")
+				return fake.tracks(
+					(searchParams.get("ids") ?? "").split(","),
+					searchParams.get("market"),
+				);
 			return fake.spotify(searchParams.get("q") ?? "");
 		}
 		const { pathname, searchParams } = new URL(url);
 		if (host === "musicbrainz.org") {
-			const entity = pathname.split("/ws/2/")[1];
+			const entity = pathname.split("/ws/2/")[1] ?? "";
+			const query = searchParams.get("query") ?? "";
 			if (entity === "artist" || entity === "release")
-				return fake.musicbrainzSearch(entity, searchParams.get("query") ?? "");
-			return fake.musicbrainz(pathname.split("/ws/2/isrc/")[1] ?? "");
+				return fake.musicbrainzSearch(entity, query);
+			if (entity === "recording") {
+				const asked = /^recording:"(.*)" AND artist:"(.*)"$/.exec(query);
+				if (!asked) throw new Error(`Unexpected MusicBrainz query: ${query}`);
+				return searched(
+					fake.musicbrainz({ title: asked[1] ?? "", artist: asked[2] ?? "" }),
+					(body) => {
+						const { recordings = [] } = body as {
+							recordings?: {
+								"artist-credit": { artist: { id: string; country?: string } }[];
+							}[];
+						};
+						for (const recording of recordings)
+							for (const credit of recording["artist-credit"]) {
+								const { country, ...artist } = credit.artist;
+								musicbrainzArtists.set(artist.id, { ...artist, country });
+								credit.artist = artist;
+							}
+						return body;
+					},
+				);
+			}
+			const artist = musicbrainzArtists.get(entity.split("artist/")[1] ?? "");
+			if (entity.startsWith("artist/"))
+				return artist ? json(artist) : notFound();
 		}
-		if (host === "lrclib.net") return fake.lrclib(searchParams);
-		if (host === "api.deezer.com")
-			return fake.deezer(pathname.split("/track/isrc:")[1] ?? "");
+		if (host === "lrclib.net" && pathname === "/api/search")
+			return fake.lrclib({
+				artist: searchParams.get("artist_name") ?? "",
+				title: searchParams.get("track_name") ?? "",
+			});
+		if (host === "api.deezer.com") {
+			if (pathname === "/search") {
+				const query = searchParams.get("q") ?? "";
+				const asked = { artist: artistOf(query), title: titleOf(query) };
+				return searched(fake.deezer(asked), (body) => {
+					const { data = [] } = body as {
+						data?: { id: number; bpm?: number; gain?: number }[];
+					};
+					for (const track of data) deezerCatalogue.set(`${track.id}`, track);
+					return {
+						...(body as object),
+						data: data.map(({ bpm: _bpm, gain: _gain, ...track }) => track),
+					};
+				});
+			}
+			const track = deezerCatalogue.get(pathname.split("/track/")[1] ?? "");
+			if (pathname.startsWith("/track/"))
+				return track ? json(track) : notFound();
+		}
 		if (host === "ws.audioscrobbler.com") return fake.lastfm(searchParams);
 		if (host === "api.listenbrainz.org")
 			return fake.listenbrainz((body.recording_mbids as string[]) ?? []);

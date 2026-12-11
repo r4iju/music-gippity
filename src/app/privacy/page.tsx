@@ -16,7 +16,7 @@ export default function PrivacyPage() {
 			<header className="flex flex-col gap-2">
 				<h1 className="text-3xl font-bold">Privacy Policy</h1>
 				<p className="text-muted-foreground text-sm">
-					Last updated 23 September 2026
+					Last updated 11 December 2026
 				</p>
 				<p>
 					Music Gippity is a free personal project. This page explains, in plain
@@ -48,9 +48,14 @@ export default function PrivacyPage() {
 					</li>
 					<li>
 						<strong>Top tracks, saved tracks and recently played tracks</strong>
-						: read only, to mark songs you already know in the app&apos;s own
-						interface and to keep a discovery-oriented playlist from repeating
-						them.
+						: read only, once per playlist generation, to mark songs you already
+						know in the app&apos;s own interface and to keep a
+						discovery-oriented playlist from repeating them. They are kept only
+						while that generation runs and deleted when it ends.
+					</li>
+					<li>
+						<strong>Track details</strong> (title, artists, album, cover art):
+						read from Spotify each time you view a playlist, and not stored.
 					</li>
 				</ul>
 				<p>
@@ -70,12 +75,15 @@ export default function PrivacyPage() {
 						suggestions. No Spotify data is included.
 					</li>
 					<li>
-						<strong>Music databases</strong>: the artist and song names proposed
-						by the AI (not your Spotify data) are looked up on MusicBrainz,
-						Last.fm, Deezer, lrclib and ListenBrainz to verify that the
-						recordings exist and to gather release facts such as year and album.
-						Recording identifiers (ISRC) may be used as lookup keys against
-						those databases.
+						<strong>Music databases</strong>: to find candidates, genre, scene
+						and label terms worked out from your brief are searched on
+						MusicBrainz and Last.fm. To check the songs the AI proposes, only
+						their artist and song names are looked up on MusicBrainz, Last.fm,
+						Deezer, lrclib and ListenBrainz, to gather facts such as release
+						year and whether a recording is instrumental. Nothing read from
+						Spotify is sent to them: no Spotify ids, recording codes (ISRC),
+						titles or album names. The app matches their answers to the Spotify
+						recording itself.
 					</li>
 				</ul>
 			</Section>
@@ -86,18 +94,27 @@ export default function PrivacyPage() {
 						Your Spotify account tokens, so the app can act on your behalf when
 						creating playlists.
 					</li>
-					<li>The playlists and songs you created in the app.</li>
+					<li>Your Spotify profile, as listed above.</li>
 					<li>
-						Progress data for playlist generations, so an interrupted generation
-						can be resumed.
+						Your briefs and the settings you chose, and for each playlist the
+						AI&apos;s song suggestions, its reasons, facts from the music
+						databases, and the Spotify id of each matched track and of the
+						playlist you saved to Spotify.
+					</li>
+					<li>
+						Progress data for a playlist generation while it runs, so an
+						interrupted generation can be resumed. The Spotify data in it, such
+						as the tracks it found and the songs you already know, is deleted
+						when the generation ends.
 					</li>
 					<li>
 						Aggregate AI token counts per provider, shown on your account page.
 					</li>
 				</ul>
 				<p>
-					Everything is stored until you disconnect. We do not keep copies of
-					your listening history or library.
+					We do not store Spotify&apos;s track titles, album names, cover art or
+					other catalogue details, and we do not keep copies of your listening
+					history or library. Everything above is stored until you disconnect.
 				</p>
 			</Section>
 

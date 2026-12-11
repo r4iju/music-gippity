@@ -13,13 +13,15 @@ import {
 export async function checkpointedGenerationWorkflow(id: string) {
 	"use workflow";
 	try {
-		const intent = await interpretIntentStep(id);
-		const research = await retrieveCandidatesStep(id, intent);
-		const curated = await curatePicksStep(id, research);
-		const resolved = await resolveRecordingsStep(id, research, curated);
-		const checked = await checkEvidenceStep(id, research, resolved);
-		const repaired = await repairRecordingsStep(id, research, checked);
-		await rerankRecordingsStep(id, research, repaired);
+		// Steps pass only the id: the Workflow event log keeps every step's
+		// arguments and result, so each stage reads its inputs from checkpoints.
+		await interpretIntentStep(id);
+		await retrieveCandidatesStep(id);
+		await curatePicksStep(id);
+		await resolveRecordingsStep(id);
+		await checkEvidenceStep(id);
+		await repairRecordingsStep(id);
+		await rerankRecordingsStep(id);
 		await finalizePlaylistStep(id);
 	} catch {
 		await recordFailureStep(id);

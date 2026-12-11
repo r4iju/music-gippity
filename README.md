@@ -4,10 +4,10 @@ Turns a text brief into a Spotify playlist. An LLM proposes songs from the
 brief, Spotify resolves them to recordings, and the result is saved as a
 private playlist in the listener's account.
 
-Live at <https://music-gippity.vercel.app>. The Spotify app is in Development
-Mode, so signing in needs an allow-listed Premium account; see
-[docs/spotify-extended-quota-application.md](docs/spotify-extended-quota-application.md)
-for what leaving that mode requires.
+Live at <https://music-gippity.vercel.app>. The Spotify app is on the
+Personal tier, so signing in needs an account the owner has allow-listed; see
+[docs/spotify-business-tier-application.md](docs/spotify-business-tier-application.md)
+for the Business Tier application that opens it up.
 
 ## Stack
 

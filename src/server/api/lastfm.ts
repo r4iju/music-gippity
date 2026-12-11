@@ -94,6 +94,9 @@ const count = (value: string | undefined): number | null =>
 	Number.parseInt(value ?? "", 10) || null;
 
 export interface LastfmTrack {
+	/** The track Last.fm answered with, after its autocorrection. */
+	artist: string;
+	title: string;
 	tags: string[];
 	listeners: number | null;
 }
@@ -106,6 +109,8 @@ async function trackInfoAs(
 	try {
 		const body = await call<{
 			track?: {
+				name?: string;
+				artist?: { name?: string };
 				listeners?: string;
 				// A single tag arrives as an object rather than a one-item list.
 				toptags?: { tag?: { name: string } | { name: string }[] };
@@ -114,7 +119,14 @@ async function trackInfoAs(
 		if (!body.track) return null;
 		const tags = [body.track.toptags?.tag ?? []].flat().map((tag) => tag.name);
 		const listeners = count(body.track.listeners);
-		return tags.length || listeners !== null ? { tags, listeners } : null;
+		return tags.length || listeners !== null
+			? {
+					artist: body.track.artist?.name || artist,
+					title: body.track.name || title,
+					tags,
+					listeners,
+				}
+			: null;
 	} catch (error) {
 		if (error instanceof LastfmError && error.notFound) return null;
 		throw error;
@@ -128,12 +140,16 @@ async function trackInfoAs(
  * 5.9k listeners, "Tides" 31k), yet for a remix or a featured version the
  * full title is often the song people play ("Baddadan (feat. …)" 212k,
  * "Baddadan" 7.8k). Null when Last.fm has no record under either; a
- * failure under one title costs only that title.
+ * failure under one title costs only that title. An answer `accept`
+ * turns down counts as no record.
  */
 export async function trackInfo(
 	artist: string,
 	title: string,
-	options: CallOptions = {},
+	{
+		accept = () => true,
+		...options
+	}: CallOptions & { accept?: (track: LastfmTrack) => boolean } = {},
 ): Promise<LastfmTrack | null> {
 	const base = baseTitle(title);
 	const settled = await Promise.allSettled(
@@ -145,7 +161,9 @@ export async function trackInfo(
 	if (failure && settled.every((answer) => answer.status === "rejected"))
 		throw failure.reason;
 	const found = settled.map((answer) =>
-		answer.status === "fulfilled" ? answer.value : null,
+		answer.status === "fulfilled" && answer.value && accept(answer.value)
+			? answer.value
+			: null,
 	);
 	return found.reduce<LastfmTrack | null>(
 		(a, b) => (!b || (a && (a.listeners ?? 0) >= (b.listeners ?? 0)) ? a : b),

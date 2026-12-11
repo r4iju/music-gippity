@@ -12,12 +12,14 @@ test("create, observe and cancel retain one owner-scoped generation when dispatc
 	await client.executeMultiple(
 		"CREATE TABLE user (id TEXT PRIMARY KEY); CREATE TABLE account (id INTEGER PRIMARY KEY); INSERT INTO user VALUES ('alice'), ('bob');",
 	);
-	await client.executeMultiple(
-		await Bun.file("migrations/0003_durable_generations.sql").text(),
-	);
-	await client.executeMultiple(
-		await Bun.file("migrations/0004_checkpointed_playlists.sql").text(),
-	);
+	for (const migration of [
+		"0003_durable_generations",
+		"0004_checkpointed_playlists",
+		"0005_generation_checkpoints",
+	])
+		await client.executeMultiple(
+			await Bun.file(`migrations/${migration}.sql`).text(),
+		);
 	const generation = new GenerationModule(
 		drizzle(client, { schema }),
 		async () => {

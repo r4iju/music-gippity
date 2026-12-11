@@ -10,7 +10,9 @@ import {
 import type { EngineId } from "~/lib/engines";
 import type { PlaylistContents, RunState } from "~/lib/generation-run";
 import type { Intent } from "~/lib/intent";
-import type { PlaylistDraft } from "~/lib/playlist-generation";
+import type { PersistedSong } from "~/lib/persisted-song";
+import type { PersistedDraft } from "~/lib/playlist-generation";
+import { SONG_ORIGINS } from "~/lib/playlist-stream";
 import { PURPOSES } from "~/lib/purpose";
 
 // users table (referenced by several models)
@@ -33,7 +35,7 @@ export const playlistGenerations = sqliteTable(
 		userId: text("user_id")
 			.notNull()
 			.references(() => users.id),
-		state: text("state", { mode: "json" }).$type<PlaylistDraft>().notNull(),
+		state: text("state", { mode: "json" }).$type<PersistedDraft>().notNull(),
 		revision: integer("revision").notNull().default(0),
 		workerId: text("worker_id"),
 		dispatchUntil: integer("dispatch_until").notNull().default(0),
@@ -236,7 +238,8 @@ export const playlists = sqliteTable(
 	(playlist) => [index("playlist_user_id_idx").on(playlist.userId)],
 );
 
-// Song model
+// A saved slot in PersistedSong's shape. The emptied album columns stay in
+// the table, unknown here, until migration 0010 drops them.
 export const songs = sqliteTable(
 	"song",
 	{
@@ -248,9 +251,14 @@ export const songs = sqliteTable(
 		title: text("title").notNull(),
 		artist: text("artist").notNull(),
 		songId: text("song_id"),
-		albumTitle: text("album_title"),
-		albumImage: text("album_image"),
-		albumYear: integer("album_year"),
+		origin: text("origin", { enum: SONG_ORIGINS }),
+		resolution: text("resolution", { mode: "json" }).$type<
+			PersistedSong["resolution"]
+		>(),
+		reason: text("reason"),
+		evidence: text("evidence", { mode: "json" }).$type<
+			PersistedSong["evidence"]
+		>(),
 	},
 	(song) => [index("song_playlist_id_idx").on(song.playlistId)],
 );

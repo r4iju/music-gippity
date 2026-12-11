@@ -81,7 +81,7 @@ _Avoid_: source, provenance
 ### Resolving
 
 **Recording**:
-A specific Spotify track that a pick resolved to, identified by Spotify ID and ISRC.
+A specific Spotify track that a pick resolved to, identified by Spotify ID and ISRC. A saved slot keeps only the recording's Spotify ID; its title, artists, album and cover art are fetched from Spotify each time it is shown.
 _Avoid_: song, track (when identity matters), match
 
 **Resolution**:
@@ -103,7 +103,7 @@ _Avoid_: substitute, swap, fallback
 ### Checking
 
 **Evidence**:
-Externally sourced facts about a recording, each with its source: original release date, artist credit, instrumental flag, tempo, tags, listener counts.
+Externally sourced facts about a recording, each with its source: original release date, artist credit, instrumental flag, tempo, tags, listener counts. Sources are asked about the pick, never about anything Spotify returned, and their answers are matched to the recording inside the app; an answer sharing the recording's ISRC is identity-level, and a source with no matching answer is unknown.
 _Avoid_: metadata (Spotify's own fields), features, signals
 
 **Repair**:
