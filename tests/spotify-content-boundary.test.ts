@@ -2,7 +2,7 @@
 // model. This file holds the line end to end: a full generation runs with a
 // fake Spotify that answers with sentinel strings wherever its content can
 // appear, and no engine request may carry any of them.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setSystemTime, test } from "bun:test";
 import { SPOTIFY_SCOPES } from "~/lib/spotify-scopes";
 import { judgePlaylist } from "../evals/judge";
 import {
@@ -487,14 +487,11 @@ const STORED_IDS: Record<string, string> = {
 	"playlist.spotify_playlist_id": EXPORTED_PLAYLIST_ID,
 };
 
-/** A database built from every migration, behind the playlist router. */
-async function savedPlaylistDatabase() {
+/** A database built from every migration, with the test listener signed up. */
+async function migratedDatabase() {
 	const { createClient } = await import("@libsql/client");
 	const { drizzle } = await import("drizzle-orm/libsql");
-	const op = await import("drizzle-orm");
 	const schema = await import("~/server/schema");
-	const { playlistRouter } = await import("~/server/api/routers/playlist");
-	const { createCallerFactory } = await import("~/server/api/trpc");
 	const { TEST_SESSION } = await import("./setup");
 	const client = createClient({ url: "file::memory:" });
 	const journal = (await Bun.file("migrations/meta/_journal.json").json()) as {
@@ -508,22 +505,39 @@ async function savedPlaylistDatabase() {
 		sql: "INSERT INTO user (id) VALUES (?)",
 		args: [TEST_SESSION.user.id],
 	});
+	return { client, db: drizzle(client, { schema }), schema };
+}
+
+/** A database built from every migration, behind the playlist router. */
+async function savedPlaylistDatabase() {
+	const op = await import("drizzle-orm");
+	const { playlistRouter } = await import("~/server/api/routers/playlist");
+	const { createCallerFactory } = await import("~/server/api/trpc");
+	const { TEST_SESSION } = await import("./setup");
+	const { client, db, schema } = await migratedDatabase();
 	const caller = createCallerFactory(playlistRouter)({
 		session: TEST_SESSION as never,
-		drizzle: drizzle(client, { schema }),
+		drizzle: db,
 		schema,
 		op,
 	});
 	return { client, caller };
 }
 
-/** Every sentinel any stored row holds, outside the id columns that may hold one. */
-async function storedSentinels(client: import("@libsql/client").Client) {
+/**
+ * Every sentinel any stored row holds, outside the id columns that may hold
+ * one, in every table or only the ones named.
+ */
+async function storedSentinels(
+	client: import("@libsql/client").Client,
+	only?: string[],
+) {
 	const tables = await client.execute(
 		"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
 	);
 	const found: string[] = [];
 	for (const { name } of tables.rows) {
+		if (only && !only.includes(String(name))) continue;
 		const { rows, columns } = await client.execute(`SELECT * FROM "${name}"`);
 		for (const row of rows)
 			for (const column of columns) {
@@ -661,3 +675,205 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 		client.close();
 	}
 });
+
+// Generation checkpoints: a running generation keeps what it resolved so it
+// can resume; once it ends, none of it stays.
+
+type Ending = "completed" | "failed" | "cancelled" | "abandoned";
+
+/**
+ * The sentinel brief through the durable generation entry point, its stages
+ * run as the checkpointed workflow runs them. Unless it completes, the
+ * worker stops after resolution, by failing or by vanishing.
+ */
+async function checkpointedGeneration(ending: Ending) {
+	const { GenerationModule } = await import("~/server/generation/module");
+	const { RunRepository } = await import("~/server/generation/run-repository");
+	const { executeStage } = await import("~/server/generation/stage");
+	const { readRequestIntent } = await import("~/server/api/intent");
+	const { IntentSchema } = await import("~/lib/intent");
+	const { ResearchSchema, retrieveCandidates } = await import(
+		"~/server/generation/research"
+	);
+	const { CuratedSchema, curatePicks } = await import(
+		"~/server/generation/curation"
+	);
+	const { ResolvedSchema, resolveRecordings } = await import(
+		"~/server/generation/resolution"
+	);
+	const { CheckedSchema, checkEvidence, repairChecked, rerankChecked } =
+		await import("~/server/generation/checking");
+	const { annotateRecording } = await import("~/server/generation/provenance");
+	const { TEST_SESSION } = await import("./setup");
+	const userId = TEST_SESSION.user.id;
+	const token = TEST_SESSION.user.accessToken;
+	const owner = "workflow-run";
+
+	installSentinelProviders(openDatabases);
+	const { client, db } = await migratedDatabase();
+	const worker = new RunRepository(db);
+	let whileRunning: string[] = [];
+	const generation = new GenerationModule(db, async (id) => {
+		const row = await worker.claim(id, owner);
+		const request = row?.playlist.contents.request;
+		if (!request) throw new Error("Missing request");
+		const append =
+			(phase: string, attempt: string) =>
+			(line: import("~/lib/playlist-stream").PlaylistLine) =>
+				worker.append(id, owner, line, { phase, attempt });
+		try {
+			const intent = await executeStage(worker, id, owner, {
+				phase: "intent",
+				paid: true,
+				schema: IntentSchema.nullable(),
+				progress: (intent) => [
+					{ kind: "intent", intent, purpose: request.purpose },
+				],
+				operation: (signal) => readRequestIntent(request, signal, userId, true),
+			});
+			const research = await executeStage(worker, id, owner, {
+				phase: "retrieval",
+				paid: true,
+				schema: ResearchSchema,
+				progress: (research) => [research.known.event, research.search.event],
+				operation: (signal) =>
+					retrieveCandidates(request, intent, userId, token, signal),
+			});
+			const curated = await executeStage(worker, id, owner, {
+				phase: "curation",
+				paid: true,
+				schema: CuratedSchema,
+				progress: (output) => [
+					{ kind: "name", name: output.name },
+					{ kind: "description", description: output.description },
+					...output.picks.slice(0, request.trackCount).map((song) => ({
+						...song,
+						kind: "song" as const,
+						origin: "pick" as const,
+					})),
+				],
+				operation: (signal) => curatePicks(request, research, userId, signal),
+			});
+			const resolved = await executeStage(worker, id, owner, {
+				phase: "resolution",
+				paid: false,
+				schema: ResolvedSchema,
+				operation: (signal, attempt) =>
+					resolveRecordings(
+						curated,
+						research.intent,
+						request.trackCount,
+						token,
+						signal,
+						(line) =>
+							append(
+								"resolution",
+								attempt,
+							)(
+								line.kind === "song" ? annotateRecording(line, research) : line,
+							),
+					),
+			});
+			whileRunning = await storedSentinels(client, ["generation_checkpoint"]);
+			if (ending === "failed") throw new Error("Evidence sources are down");
+			if (ending !== "completed") return;
+			const checked = await executeStage(worker, id, owner, {
+				phase: "checking",
+				paid: false,
+				schema: CheckedSchema,
+				operation: (signal, attempt) =>
+					checkEvidence(
+						resolved,
+						research,
+						request,
+						userId,
+						signal,
+						append("checking", attempt),
+					),
+			});
+			const repaired = await executeStage(worker, id, owner, {
+				phase: "repair",
+				paid: true,
+				schema: CheckedSchema,
+				operation: (signal, attempt) =>
+					repairChecked(
+						checked,
+						research,
+						request,
+						userId,
+						token,
+						signal,
+						append("repair", attempt),
+					),
+			});
+			await executeStage(worker, id, owner, {
+				phase: "rerank",
+				paid: true,
+				schema: CheckedSchema,
+				operation: (signal, attempt) =>
+					rerankChecked(
+						repaired,
+						research,
+						request,
+						userId,
+						signal,
+						append("rerank", attempt),
+					),
+			});
+			await worker.finalize(id, owner);
+		} catch {
+			await worker.fail(id, owner, {
+				code: "unavailable",
+				message: "Generation could not finish.",
+			});
+		}
+	});
+	const created = await generation.create(userId, crypto.randomUUID(), {
+		prompt: BRIEF,
+		trackCount: 3,
+		creativity: "balanced",
+		engine: "gemini",
+		purpose: "discover",
+	});
+	return {
+		client,
+		generation,
+		created,
+		userId,
+		whileRunning: () => whileRunning,
+	};
+}
+
+test.each(["completed", "failed", "cancelled", "abandoned"] as const)(
+	"a %s generation's checkpoints keep no Spotify content once it ends",
+	async (ending) => {
+		const { client, generation, created, userId, whileRunning } =
+			await checkpointedGeneration(ending);
+		try {
+			// While it ran, its checkpoints held the recordings it resolved, so a
+			// redelivered stage could resume from them.
+			expect(whileRunning()).toEqual(
+				expect.arrayContaining([
+					"ZZSPOTIFYID3K in generation_checkpoint.output",
+					"ZZISRC3K in generation_checkpoint.output",
+				]),
+			);
+			if (ending === "cancelled")
+				await generation.cancel(userId, created.playlist.id);
+			if (ending === "abandoned") {
+				setSystemTime(Date.now() + 11 * 60_000);
+				expect(await generation.recover()).toMatchObject({ interrupted: 1 });
+			}
+			const ended = await generation.observe(userId, created.playlist.id);
+			expect(ended?.generation?.state.status).toBe(
+				ending === "abandoned" ? "failed" : ending,
+			);
+			expect(await storedSentinels(client, ["generation_checkpoint"])).toEqual(
+				[],
+			);
+		} finally {
+			setSystemTime();
+			client.close();
+		}
+	},
+);
