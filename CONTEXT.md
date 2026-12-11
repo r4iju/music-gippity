@@ -103,7 +103,7 @@ _Avoid_: substitute, swap, fallback
 ### Checking
 
 **Evidence**:
-Externally sourced facts about a recording, each with its source: original release date, artist credit, instrumental flag, tempo, tags, listener counts.
+Externally sourced facts about a recording, each with its source: original release date, artist credit, instrumental flag, tempo, tags, listener counts. Sources are asked about the pick, never about anything Spotify returned, and their answers are matched to the recording inside the app; an answer sharing the recording's ISRC is identity-level, and a source with no matching answer is unknown.
 _Avoid_: metadata (Spotify's own fields), features, signals
 
 **Repair**:

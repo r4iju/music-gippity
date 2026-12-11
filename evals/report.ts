@@ -1,3 +1,4 @@
+import type { Evidence } from "~/lib/evidence";
 import {
 	type BudgetEvent,
 	CANDIDATE_SOURCES,
@@ -221,6 +222,48 @@ const releaseYearsCell = (result: RunResult) => {
 	return `${Math.min(...years)}–${Math.max(...years)} (median ${Math.round(middle)})`;
 };
 
+/**
+ * Whether a source tied the evidence to the recording by its ISRC. Evidence
+ * saved before matches were kept came from asking MusicBrainz and Deezer by
+ * the recording's ISRC, so any answer of theirs was.
+ */
+const identityLevel = (evidence: Evidence) =>
+	evidence.matchedBy
+		? Object.values(evidence.matchedBy).includes("isrc")
+		: evidence.sources?.musicbrainz === "ok" ||
+			evidence.sources?.deezer === "ok";
+
+/** Resolved recordings with identity-level evidence, or null before evidence existed. */
+const identityCoverage = (result: RunResult) => {
+	if (!evidenceOf(result)) return null;
+	const resolved = result.songs.filter((song) => song.songId);
+	return {
+		identified: resolved.filter(
+			(song) => song.evidence && identityLevel(song.evidence),
+		).length,
+		resolved: resolved.length,
+	};
+};
+
+const identityCell = (result: RunResult) => {
+	const coverage = identityCoverage(result);
+	return coverage ? `${coverage.identified}/${coverage.resolved}` : "n/a";
+};
+
+/** Identity-level evidence across the run, the figure to compare between runs. */
+export function identityLevelEvidence(records: CaseRecord[]): string {
+	const total = { identified: 0, resolved: 0 };
+	for (const record of records) {
+		const coverage = record.result && identityCoverage(record.result);
+		if (!coverage) continue;
+		total.identified += coverage.identified;
+		total.resolved += coverage.resolved;
+	}
+	if (!total.resolved) return "Identity-level evidence: n/a.";
+	const share = Math.round((100 * total.identified) / total.resolved);
+	return `Identity-level evidence: ${total.identified}/${total.resolved} resolved recordings (${share}%) in cases that gathered evidence.`;
+}
+
 /** Distinct artists across every case, in total and per engine. */
 export function distinctArtists(records: CaseRecord[]): string {
 	const artists = (engine?: string) =>
@@ -248,11 +291,11 @@ export function summaryRow(record: CaseRecord): string {
 				)
 				.join(" / ")
 		: "n/a";
-	return `| ${[record.caseId, record.engine, result?.generation.purpose ?? "n/a", seconds(result?.firstSongMs), seconds(result?.totalMs), result ? `${result.tracks}/${result.case.trackCount}` : "n/a", result?.uniqueArtists ?? "n/a", result ? `${result.onSpotify}/${result.tracks}` : "n/a", result ? `${result.resolution.exact + result.resolution.normalized}/${result.tracks}` : "n/a", result ? `${result.resolution.fuzzy}/${result.tracks}` : "n/a", result ? [result.resolution.exact, result.resolution.normalized, result.resolution.fuzzy, result.resolution.unresolved].join(" / ") : "n/a", result ? firstTryCell(result) : "n/a", result ? attemptsCell(result) : "n/a", result?.drift ?? "n/a", result?.replaced ?? "n/a", result?.poolFills ?? "n/a", result ? (result.novelty?.status === "ok" ? `${result.known} / ${result.knownArtist}` : result.novelty ? "error" : "n/a") : "n/a", budgetCell(result?.budget), ...(result?.popularity ? popularityCells(result.popularity) : ["n/a", "n/a", "n/a", "n/a", "n/a"]), popularityBudgetCell(result?.popularityBudget), result ? artistCountryCell(result) : "n/a", result ? releaseYearsCell(result) : "n/a", result ? (result.candidates ? (result.candidates.status === "ok" ? candidatesCell(result.candidates, result.candidateUse) : "error") : "skipped") : "n/a", result ? fromCandidatesCell(result) : "n/a", result ? candidateSourcesCell(result) : "n/a", result ? result.repairs.filter((r) => r.outcome === "replaced").length : "n/a", result ? (result.rerank ? (result.rerank.status === "ok" ? `${(result.rerank.pruned?.length ?? 0) - (result.rerank.restored?.length ?? 0)}/${result.rerank.pruned?.length ?? 0}` : "error") : "skipped") : "n/a", counts, seconds(record.judgment?.totalMs), record.failures.length ? "ERROR" : record.judgment ? "complete" : "pending", record.overlap].map(cell).join(" | ")} |`;
+	return `| ${[record.caseId, record.engine, result?.generation.purpose ?? "n/a", seconds(result?.firstSongMs), seconds(result?.totalMs), result ? `${result.tracks}/${result.case.trackCount}` : "n/a", result?.uniqueArtists ?? "n/a", result ? `${result.onSpotify}/${result.tracks}` : "n/a", result ? `${result.resolution.exact + result.resolution.normalized}/${result.tracks}` : "n/a", result ? `${result.resolution.fuzzy}/${result.tracks}` : "n/a", result ? [result.resolution.exact, result.resolution.normalized, result.resolution.fuzzy, result.resolution.unresolved].join(" / ") : "n/a", result ? firstTryCell(result) : "n/a", result ? attemptsCell(result) : "n/a", result?.drift ?? "n/a", result?.replaced ?? "n/a", result?.poolFills ?? "n/a", result ? (result.novelty?.status === "ok" ? `${result.known} / ${result.knownArtist}` : result.novelty ? "error" : "n/a") : "n/a", budgetCell(result?.budget), ...(result?.popularity ? popularityCells(result.popularity) : ["n/a", "n/a", "n/a", "n/a", "n/a"]), popularityBudgetCell(result?.popularityBudget), result ? artistCountryCell(result) : "n/a", result ? releaseYearsCell(result) : "n/a", result ? identityCell(result) : "n/a", result ? (result.candidates ? (result.candidates.status === "ok" ? candidatesCell(result.candidates, result.candidateUse) : "error") : "skipped") : "n/a", result ? fromCandidatesCell(result) : "n/a", result ? candidateSourcesCell(result) : "n/a", result ? result.repairs.filter((r) => r.outcome === "replaced").length : "n/a", result ? (result.rerank ? (result.rerank.status === "ok" ? `${(result.rerank.pruned?.length ?? 0) - (result.rerank.restored?.length ?? 0)}/${result.rerank.pruned?.length ?? 0}` : "error") : "skipped") : "n/a", counts, seconds(record.judgment?.totalMs), record.failures.length ? "ERROR" : record.judgment ? "complete" : "pending", record.overlap].map(cell).join(" | ")} |`;
 }
 
 export const TABLE_HEADER =
-	"| case | engine | purpose | first song | generation | tracks | artists | on Spotify | exact or normalized | fuzzy | exact / normalized / fuzzy / unresolved | first try | first / retry / replacement | drift | replaced | pool | known / artist | budget | median listeners (Last.fm / LB / Deezer) | mainstream | unknown listeners | Deezer counted | long tail | popularity budget | artist country | first release years | candidates | from candidates | candidate sources (pool → used) | repaired | filled / pruned | fit / mismatch / uncertain (advisory) | judge | eval | same as last run |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|";
+	"| case | engine | purpose | first song | generation | tracks | artists | on Spotify | exact or normalized | fuzzy | exact / normalized / fuzzy / unresolved | first try | first / retry / replacement | drift | replaced | pool | known / artist | budget | median listeners (Last.fm / LB / Deezer) | mainstream | unknown listeners | Deezer counted | long tail | popularity budget | artist country | first release years | identity-level evidence | candidates | from candidates | candidate sources (pool → used) | repaired | filled / pruned | fit / mismatch / uncertain (advisory) | judge | eval | same as last run |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|";
 
 export function renderReport(run: EvalRun): string {
 	const lines = [
@@ -266,6 +309,8 @@ export function renderReport(run: EvalRun): string {
 		...run.records.map(summaryRow),
 		"",
 		`${distinctArtists(run.records)} Coverage columns describe whose music the run serves and never fail it: artist country counts distinct artists by MusicBrainz country, first release years spans the years MusicBrainz knows, long tail counts recordings not mainstream or of unknown popularity, and Deezer counted counts recordings only Deezer's rank counted.`,
+		"",
+		`${identityLevelEvidence(run.records)} A recording has identity-level evidence when an open database's answer shares its ISRC; compare this figure between runs before and after a change to the evidence lookups.`,
 		"",
 	];
 	for (const record of run.records) {

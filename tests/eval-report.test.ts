@@ -243,3 +243,62 @@ test("the report shows distinct artists across all cases in the run", () => {
 		"Distinct artists across all cases: 10 (gemini 10, chatgpt 5).",
 	);
 });
+
+const evidenced = (
+	order: number,
+	evidence: { matchedBy?: Record<string, string>; sources: object } | null,
+) => ({
+	...song(order, "exact", `m${order}`),
+	...(evidence ? { evidence } : {}),
+});
+
+const UNKNOWN_SOURCES = {
+	musicbrainz: "unknown",
+	lrclib: "unknown",
+	deezer: "unknown",
+	lastfm: "unknown",
+	listenbrainz: "unknown",
+};
+
+/**
+ * Before answers were matched inside the app, MusicBrainz and Deezer were
+ * asked by the recording's ISRC, so any answer of theirs was identity-level.
+ */
+const IDENTIFIED = {
+	...SAVED,
+	songs: [
+		evidenced(1, {
+			sources: { ...UNKNOWN_SOURCES, musicbrainz: "ok", lastfm: "ok" },
+			matchedBy: { musicbrainz: "isrc", lastfm: "metadata" },
+		}),
+		evidenced(2, {
+			sources: { ...UNKNOWN_SOURCES, deezer: "ok", lrclib: "ok" },
+			matchedBy: { deezer: "metadata", lrclib: "metadata" },
+		}),
+		evidenced(3, { sources: { ...UNKNOWN_SOURCES, deezer: "ok" } }),
+		evidenced(4, { sources: { ...UNKNOWN_SOURCES, lrclib: "ok" } }),
+		evidenced(5, null),
+		song(6, "unresolved", null),
+	],
+} as unknown as RunResult;
+
+test("the report shows the recordings with identity-level evidence, per case and across the run", () => {
+	const cell = columns(summaryRow(record(IDENTIFIED)));
+	expect(cell("identity-level evidence")).toBe("2/5");
+	expect(columns(summaryRow(record(SAVED)))("identity-level evidence")).toBe(
+		"n/a",
+	);
+	const report = renderReport({
+		schemaVersion: 2,
+		startedAt: "2026-09-13T00:00:00.000Z",
+		source: { revision: "abc123", dirty: false },
+		selectedCases: ["saved", "identified"],
+		selectedEngines: ["gemini"],
+		judgeEngine: "gemini",
+		complete: true,
+		records: [record(SAVED), record(IDENTIFIED), record(IDENTIFIED)],
+	});
+	expect(report).toContain(
+		"Identity-level evidence: 4/10 resolved recordings (40%) in cases that gathered evidence.",
+	);
+});

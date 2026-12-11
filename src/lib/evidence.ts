@@ -26,6 +26,13 @@ export const SOURCE_STATUSES = [
 ] as const;
 export type SourceStatus = (typeof SOURCE_STATUSES)[number];
 
+/**
+ * How a source's answer was tied to the recording inside the app: by ISRC,
+ * which is identity-level, or by title, artists and length.
+ */
+export const EVIDENCE_MATCHES = ["isrc", "metadata"] as const;
+export type EvidenceMatch = (typeof EVIDENCE_MATCHES)[number];
+
 /** A fact with its source; null means no source could tell. */
 const fact = <T extends z.ZodType, S extends EvidenceSource>(
 	value: T,
@@ -43,6 +50,10 @@ export const EvidenceSchema = z.object({
 	tags: fact(z.array(z.string())),
 	listeners: fact(z.number(), LISTENER_SOURCES),
 	sources: z.record(z.enum(EVIDENCE_SOURCES), z.enum(SOURCE_STATUSES)),
+	// Per answering source; absent in evidence gathered before it was kept.
+	matchedBy: z
+		.partialRecord(z.enum(EVIDENCE_SOURCES), z.enum(EVIDENCE_MATCHES))
+		.optional(),
 });
 export type Evidence = z.infer<typeof EvidenceSchema>;
 
