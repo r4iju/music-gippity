@@ -517,8 +517,11 @@ const STORED_IDS: Record<string, string> = {
 	"playlist.spotify_playlist_id": EXPORTED_PLAYLIST_ID,
 };
 
-/** A database built from every migration, with the test listener signed up. */
-async function migratedDatabase() {
+/**
+ * A database built from every migration, or those up to the one named, with
+ * the test listener signed up.
+ */
+async function migratedDatabase(through?: string) {
 	const { createClient } = await import("@libsql/client");
 	const { drizzle } = await import("drizzle-orm/libsql");
 	const schema = await import("~/server/schema");
@@ -527,10 +530,12 @@ async function migratedDatabase() {
 	const journal = (await Bun.file("migrations/meta/_journal.json").json()) as {
 		entries: { tag: string }[];
 	};
-	for (const { tag } of journal.entries)
+	for (const { tag } of journal.entries) {
 		await client.executeMultiple(
 			await Bun.file(`migrations/${tag}.sql`).text(),
 		);
+		if (tag === through) break;
+	}
 	await client.execute({
 		sql: "INSERT INTO user (id) VALUES (?)",
 		args: [TEST_SESSION.user.id],
@@ -1057,6 +1062,287 @@ test("a generation stopped after resolution keeps only Spotify ids, while its li
 			["Artist C", "new"],
 		]);
 		expect(await generationStateLeaks(client)).toEqual([]);
+	} finally {
+		client.close();
+	}
+});
+
+// Story 8: what drafts, generation state and finished generations stored
+// before they kept only Spotify ids is scrubbed by a migration.
+
+const SCRUB = "migrations/0009_scrub_spotify_content.sql";
+const BEFORE_SCRUB = "0008_song_spotify_ids_only";
+
+const legacyEvidence = {
+	firstReleaseYear: { value: 1984, source: "musicbrainz" },
+	artistCountry: null,
+	credits: { value: ["Artist 1"], source: "musicbrainz" },
+	instrumental: { value: true, source: "lrclib" },
+	tempo: { value: 118.5, source: "deezer" },
+	gain: null,
+	version: null,
+	tags: { value: ["synthwave"], source: "lastfm" },
+	listeners: { value: 1200, source: "lastfm" },
+	sources: {
+		musicbrainz: "ok",
+		lrclib: "ok",
+		deezer: "ok",
+		lastfm: "ok",
+		listenbrainz: "unknown",
+	},
+	matchedBy: { musicbrainz: "isrc" },
+};
+
+/** A resolved slot as a draft stored it, with all Spotify said and what the listener knows. */
+const legacyResolved = (order: number) => ({
+	id: `slot-${order}`,
+	order,
+	artist: `Artist ${order}`,
+	title: `Title ${order}`,
+	songId: "ZZSPOTIFYID3K",
+	albumImage: "https://i.scdn.co/image/ZZIMAGE3K",
+	albumTitle: "ZZ-SPOTIFY-ALBUM-3K",
+	albumYear: 1984,
+	spotifyRecording: {
+		title: "ZZ-SPOTIFY-TITLE-3K",
+		artists: ["ZZ-SPOTIFY-ARTIST-3K"],
+		albumId: "ZZSPOTIFYALBUMID3K",
+		durationMs: 245000,
+	},
+	resolution: {
+		tier: "exact",
+		drift: false,
+		isrc: "ZZISRC3K",
+		attempt: "retry",
+	},
+	origin: "pick",
+	source: "recall",
+	candidate: "tag",
+	familiarity: "known",
+	evidence: legacyEvidence,
+	reason: "A night-drive pulse",
+});
+
+/** A slot Spotify never resolved, as a draft stored it: no Spotify Content. */
+const legacyUnresolved = (order: number) => ({
+	id: `slot-${order}`,
+	order,
+	artist: `Artist ${order}`,
+	title: `Title ${order}`,
+	songId: null,
+	albumImage: null,
+	albumTitle: null,
+	albumYear: null,
+	resolution: { tier: "unresolved", drift: false, isrc: null },
+	source: "candidates",
+});
+
+const legacyContents = (songs: object[]) => ({
+	name: "Night drive",
+	id: "playlist-id",
+	description: "Synthwave after dark",
+	length: songs.length,
+	isExported: false,
+	isSavedForLater: false,
+	songs,
+	avoidedSongs: ["Artist 9 - Title 9"],
+	brief: { prompt: BRIEF, engine: "gemini", creativity: "balanced" },
+	purpose: "discover",
+});
+
+const WITH_SPOTIFY = legacyContents([
+	legacyResolved(1),
+	{
+		...legacyResolved(2),
+		resolution: { tier: "fuzzy", drift: true, isrc: "ZZISRC3K" },
+		origin: undefined,
+		familiarity: "new",
+		reason: undefined,
+	},
+	legacyUnresolved(3),
+]);
+const WITHOUT_SPOTIFY = legacyContents([legacyUnresolved(1)]);
+
+/** Each finished or running generation, its draft, and what its checkpoints hold. */
+const RUNS = {
+	completed: { status: "completed", phase: "finalization" },
+	failed: {
+		status: "failed",
+		phase: "resolution",
+		failure: { code: "unavailable", message: "Spotify is unavailable." },
+	},
+	cancelled: { status: "cancelled", phase: "checking" },
+	running: { status: "running", phase: "resolution" },
+} as const;
+
+const SPOTIFY_FREE_OUTPUTS: Record<string, unknown> = {
+	intent: { genres: ["synthwave"], vocals: "none" },
+	curation: { picks: [{ artist: "Artist 1", title: "Title 1" }] },
+	finalization: { songIds: ["slot-1"] },
+};
+const knownSet = [
+	{
+		id: "ZZLIBRARYID7Q",
+		isrc: "ZZLIBRARYISRC7Q",
+		title: "ZZ-LIBRARY-TITLE-7Q",
+		artists: ["ZZ-LIBRARY-ARTIST-7Q"],
+	},
+];
+const checkpointOutput = (phase: string) =>
+	SPOTIFY_FREE_OUTPUTS[phase] ??
+	(phase === "retrieval"
+		? { known: knownSet }
+		: { recordings: [legacyResolved(1)] });
+
+/** Rows as a deployment before story 8 left them, in a database migrated up to the scrub. */
+async function legacyDatabase() {
+	const { ActivePhaseSchema, PlaylistContentsSchema } = await import(
+		"~/lib/generation-run"
+	);
+	const { TEST_SESSION } = await import("./setup");
+	const user = TEST_SESSION.user.id;
+	const { client } = await migratedDatabase(BEFORE_SCRUB);
+	const insert = (table: string, row: Record<string, unknown>) =>
+		client.execute({
+			sql: `INSERT INTO ${table} (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => "?")})`,
+			args: Object.values(row).map((value) =>
+				value !== null && typeof value === "object"
+					? JSON.stringify(value)
+					: (value as string | number | null),
+			),
+		});
+	const drafts: Record<string, unknown> = {
+		"draft-completed": WITH_SPOTIFY,
+		"draft-failed": WITHOUT_SPOTIFY,
+		"draft-cancelled": PlaylistContentsSchema.parse(WITH_SPOTIFY),
+		"draft-running": WITH_SPOTIFY,
+	};
+	for (const [id, contents] of Object.entries(drafts))
+		await insert("playlist_draft", {
+			id,
+			user_id: user,
+			contents,
+			created_at: 1,
+			updated_at: 1,
+		});
+	for (const [status, state] of Object.entries(RUNS)) {
+		await insert("generation_run", {
+			id: `run-${status}`,
+			playlist_id: `draft-${status}`,
+			user_id: user,
+			request_key: status,
+			state,
+			created_at: 1,
+			updated_at: 1,
+		});
+		for (const phase of ActivePhaseSchema.options)
+			await insert("generation_checkpoint", {
+				id: `run-${status}:${phase}`,
+				run_id: `run-${status}`,
+				phase,
+				attempt: "attempt",
+				paid: 0,
+				deadline: 1,
+				completed_at: 1,
+				output:
+					status === "cancelled" && phase === "checking"
+						? null
+						: checkpointOutput(phase),
+			});
+	}
+	await insert("playlist_generation", {
+		id: "generation-with-spotify",
+		user_id: user,
+		state: { ...WITH_SPOTIFY, generation: { status: "complete" } },
+		created_at: 1,
+		updated_at: 1,
+	});
+	await insert("playlist_generation", {
+		id: "generation-without-spotify",
+		user_id: user,
+		state: { ...WITHOUT_SPOTIFY, generation: { status: "kept" } },
+		created_at: 1,
+		updated_at: 1,
+	});
+	const rows = async (table: string) => {
+		const { rows, columns } = await client.execute(
+			`SELECT * FROM ${table} ORDER BY id`,
+		);
+		return Object.fromEntries(
+			rows.map((row) => [
+				String(row.id),
+				Object.fromEntries(columns.map((column) => [column, row[column]])),
+			]),
+		);
+	};
+	const scrub = async () =>
+		client.executeMultiple(await Bun.file(SCRUB).text());
+	return { client, rows, scrub };
+}
+
+test("the migration leaves drafts and generation state as they are now stored, and the rest untouched", async () => {
+	const { PlaylistContentsSchema } = await import("~/lib/generation-run");
+	const { PersistedDraftSchema } = await import("~/lib/playlist-generation");
+	const { client, rows, scrub } = await legacyDatabase();
+	try {
+		const stored = async () => ({
+			drafts: await rows("playlist_draft"),
+			generations: await rows("playlist_generation"),
+			runs: await rows("generation_run"),
+		});
+		const before = await stored();
+		await scrub();
+		const once = await stored();
+		await scrub();
+		expect(await stored()).toEqual(once);
+
+		expect(await generationStateLeaks(client)).toEqual([]);
+		for (const id of ["draft-completed", "draft-running"])
+			expect(JSON.parse(String(once.drafts[id]?.contents))).toStrictEqual(
+				PlaylistContentsSchema.parse(WITH_SPOTIFY),
+			);
+		expect(
+			JSON.parse(String(once.generations["generation-with-spotify"]?.state)),
+		).toStrictEqual(
+			PersistedDraftSchema.parse({
+				...WITH_SPOTIFY,
+				generation: { status: "complete" },
+			}),
+		);
+		for (const id of ["draft-failed", "draft-cancelled"])
+			expect(once.drafts[id]).toEqual(before.drafts[id]);
+		expect(once.generations["generation-without-spotify"]).toEqual(
+			before.generations["generation-without-spotify"],
+		);
+		expect(once.runs).toEqual(before.runs);
+
+		for (const draft of Object.values(once.drafts))
+			PlaylistContentsSchema.parse(JSON.parse(String(draft.contents)));
+		for (const generation of Object.values(once.generations))
+			PersistedDraftSchema.parse(JSON.parse(String(generation.state)));
+	} finally {
+		client.close();
+	}
+});
+
+test("the migration empties finished generations' Spotify-bearing checkpoints and leaves running ones to resume", async () => {
+	const { client, rows, scrub } = await legacyDatabase();
+	try {
+		const before = await rows("generation_checkpoint");
+		await scrub();
+		const once = await rows("generation_checkpoint");
+		await scrub();
+		expect(await rows("generation_checkpoint")).toEqual(once);
+
+		for (const [id, row] of Object.entries(before)) {
+			const finished = !id.startsWith("run-running:");
+			const holdsSpotify = SPOTIFY_SENTINELS.some((sentinel) =>
+				String(row.output ?? "").includes(sentinel),
+			);
+			expect(once[id]).toEqual(
+				finished && holdsSpotify ? { ...row, output: null } : row,
+			);
+		}
 	} finally {
 		client.close();
 	}
