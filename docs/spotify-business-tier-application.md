@@ -88,7 +88,8 @@ applicant's real registered details.
 > playlist can be created; creating the playlist and adding the tracks to it
 > (`POST /me/playlists`, `POST /playlists/{id}/items`); and showing current
 > track details (title, artists, album, cover art) when the user views a
-> playlist, read live from Get Playlist Items or Get Track and never stored.
+> playlist, read live from Get Several Tracks for the rows on screen and
+> never stored.
 > The user can also start and pause playback of a suggested track from
 > inside the app on their active device, by pressing a button. The user's
 > top, saved and recently played tracks are read once per generation to mark
@@ -194,10 +195,11 @@ owner, exactly as on the 開業届.
 - **Terms IV.2.5** forbids transferring Spotify Content to third parties.
   Open music databases are asked about the AI's picks only, and the
   boundary test fails if a Spotify string reaches any non-Spotify host.
-- **Vercel Workflow** passes a running generation's resolved tracks between
-  steps, so Vercel's run log holds them for its retention period. Vercel
-  hosts the app, which the Terms' processor exception covers; say so if the
-  reviewer asks where data is processed.
+- **Vercel Workflow** keeps every step's arguments and result in its run log
+  for its retention period, so the steps pass only the generation id: each
+  stage reads its inputs from the app's own checkpoints, which are scrubbed
+  when the generation ends. The boundary test fails if a Spotify string
+  reaches a step's arguments or result.
 - **Terms IV.4** (new) covers AI coding tools: documentation, sample code and
   API definitions may go into them, other Spotify Content may not, and
   Spotify may ask which tools were used. Don't paste real Spotify API

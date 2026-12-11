@@ -40,26 +40,39 @@ const versionsOf = (title: string) => {
 	return tokens;
 };
 
-/** The same title in the same version: "Song (feat. X)" is "Song", "Song - Live" is not. */
-const sameVersion = (a: string, b: string) => {
-	if (normalize(baseTitle(a)) !== normalize(baseTitle(b))) return false;
-	const [ours, theirs] = [versionsOf(a), versionsOf(b)];
-	return (
-		ours.size === theirs.size &&
-		[...ours].every(([token, count]) => theirs.get(token) === count)
-	);
+// Words that name an edition, not a version: "Live Version (2011 Remaster)" is "Live".
+const EDITION_WORDS = /\b(?:remaster(?:s|ed)?|version|\d{4})\b/g;
+
+/** The version a title names: "Song (Venue A Remix)" gives "venuearemix", "Song (feat. X)" nothing. */
+const versionOf = (title: string) => {
+	const trimmed = title.trim();
+	return trimmed
+		.slice(baseTitle(trimmed).length)
+		.split(/\s+-\s+|[()[\]]/)
+		.filter((segment) => versionsOf(segment).size > 0)
+		.map((segment) =>
+			normalize(segment.toLowerCase().replace(EDITION_WORDS, "")),
+		)
+		.sort()
+		.join("|");
 };
+
+/** The same title in the same version: "Song (feat. X)" is "Song", "Song - Live" is not. */
+const sameVersion = (a: string, b: string) =>
+	normalize(baseTitle(a)) === normalize(baseTitle(b)) &&
+	versionOf(a) === versionOf(b);
 
 function matchOf(
 	recording: ResolvedRecording,
 	record: SourceRecord,
 ): EvidenceMatch | null {
 	const isrc = recording.isrc?.toUpperCase();
-	if (
-		isrc &&
-		record.isrcs.some((candidate) => candidate.toUpperCase() === isrc)
-	)
-		return "isrc";
+	if (isrc && record.isrcs.length) {
+		// Differing ISRCs are different recordings, whatever the metadata says.
+		return record.isrcs.some((candidate) => candidate.toUpperCase() === isrc)
+			? "isrc"
+			: null;
+	}
 	if (
 		!recording.artists.some((artist) => creditsArtist(artist, record.artists))
 	)

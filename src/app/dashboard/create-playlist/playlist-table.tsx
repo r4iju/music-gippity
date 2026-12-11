@@ -108,14 +108,9 @@ export default function PlaylistTable() {
 	// carry theirs.
 	const { seen, watch } = useSeenOnScreen();
 	const spotify = useTrackDetails(
-		[
-			{
-				playlistId: spotifyPlaylistId,
-				ids: playlist.songs.flatMap((song) =>
-					song.songId && !song.spotifyRecording ? [song.songId] : [],
-				),
-			},
-		],
+		playlist.songs.flatMap((song) =>
+			song.songId && !song.spotifyRecording ? [song.songId] : [],
+		),
 		seen,
 	);
 	const detailsOf = (song: Song) =>
@@ -145,15 +140,18 @@ export default function PlaylistTable() {
 			snackbar.open("Playlist already exported!", "info");
 			return;
 		}
-		if (allSongIds.length === 0) {
+		const songIds = allSongIds.filter((id) => !spotify.knownGone(id));
+		if (songIds.length === 0) {
 			snackbar.open("No songs to export!", "error");
 			return;
 		}
 		exportPlaylist(
 			{
+				// A saved playlist is linked to its export; a draft matches no row.
+				id: playlist.id,
 				name: playlist.name,
 				description: playlist.description,
-				songIds: allSongIds.filter((id) => !spotify.knownGone(id)),
+				songIds,
 			},
 			{
 				onSuccess: (created) => {

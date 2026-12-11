@@ -35,8 +35,14 @@ export interface FakeProviders {
 	recent: () => Response;
 	/** Get Track, GET /v1/tracks/{id}; by default Spotify knows no such recording. */
 	track: (id: string, market: string | null) => Response | Promise<Response>;
-	/** Get Playlist Items, GET /v1/playlists/{id}/items; by default there is no such playlist. */
-	playlistItems: (playlistId: string, params: URLSearchParams) => Response;
+	/**
+	 * Get Several Tracks, GET /v1/tracks?ids=; by default each id is answered
+	 * as Get Track answers it, and one Spotify does not know is null.
+	 */
+	tracks: (
+		ids: string[],
+		market: string | null,
+	) => Response | Promise<Response>;
 	/**
 	 * Evidence providers receive what they were asked about, the pick; by
 	 * default they know no record. A MusicBrainz recording search, in its
@@ -520,7 +526,17 @@ export function installFakeFetch(
 		topTracks: overrides.topTracks ?? (() => topTracks([])),
 		recent: overrides.recent ?? (() => recentlyPlayed([])),
 		track: overrides.track ?? notFound,
-		playlistItems: overrides.playlistItems ?? notFound,
+		tracks:
+			overrides.tracks ??
+			(async (ids, market) =>
+				json({
+					tracks: await Promise.all(
+						ids.map(async (id) => {
+							const answer = await fake.track(id, market);
+							return answer.ok ? answer.json() : null;
+						}),
+					),
+				})),
 		musicbrainz: overrides.musicbrainz ?? notFound,
 		musicbrainzSearch:
 			overrides.musicbrainzSearch ??
@@ -595,9 +611,11 @@ export function installFakeFetch(
 			if (pathname === "/v1/me/player/recently-played") return fake.recent();
 			const track = /^\/v1\/tracks\/([^/]+)$/.exec(pathname)?.[1];
 			if (track) return fake.track(track, searchParams.get("market"));
-			const playlist = /^\/v1\/playlists\/([^/]+)\/items$/.exec(pathname)?.[1];
-			if (playlist && (init?.method ?? "GET") === "GET")
-				return fake.playlistItems(playlist, searchParams);
+			if (pathname === "/v1/tracks")
+				return fake.tracks(
+					(searchParams.get("ids") ?? "").split(","),
+					searchParams.get("market"),
+				);
 			return fake.spotify(searchParams.get("q") ?? "");
 		}
 		const { pathname, searchParams } = new URL(url);

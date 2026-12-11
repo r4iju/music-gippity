@@ -56,8 +56,11 @@ judge's input and raw response. Spotify's Developer Terms allow no stored copy
 of Spotify Content, so every eval writes songs as the curator named them,
 with their open-database evidence, and drops Spotify ids, ISRCs, Spotify's
 titles, credits, album and artwork, and familiarity
-(`withoutSpotifyContent` in `report.ts`). The Markdown says whether a song
-resolved, not where. Generation results are saved before judging
+(`withoutSpotifyContent` in `report.ts`). In place of its Spotify id, a
+resolved song keeps `recording`, a number that is the same for the same
+recording within one run and means nothing outside it (`savedRunReplacer`),
+so a saved run still shows which songs resolved and re-renders the report it
+rendered live. The Markdown says whether a song resolved, not where. Generation results are saved before judging
 and reports update after every case. Structural failures (wrong count,
 repeated artists, missing metadata, under 80% resolved on Spotify) and failed
 or incomplete judge responses fail the command after saving; musical
@@ -142,10 +145,10 @@ on the same engine with the live search's candidates replaced by the saved
 offer of the run from another brief that shares the fewest artists with it
 (cases differing only in creativity share a brief, so they never swap with
 each other). The real search still runs; the curator only sees the swapped
-offer. The report counts final picks whose artist, or a credited artist, is
+offer. The report counts final picks whose artist, as the curator named it, is
 in the real pool, the swapped pool, both or neither, beside the same count
-for the saved run, which keeps no Spotify credits and so counts by the
-pick's artist alone. Picks that follow the swapped pool show the curator uses
+for the saved run. Both columns ignore Spotify's credited artists, since the
+saved run keeps none, so a pick scores the same in either. Picks that follow the swapped pool show the curator uses
 candidates; picks that still match the real pool came from its own knowledge
 of the brief. This is a full generation, so it costs what `bun run eval` does
 for those cases, without the judge. Output goes to
@@ -198,8 +201,11 @@ EVAL_INPUTS=evals/results/run1.json,evals/results/run2.json bun run eval:compare
 
 Both judges assess the union of before and after songs once against the
 exact brief, so an unchanged song gets the same verdict on both sides. Songs
-are matched by the curator's artist and title, since saved runs keep no
-Spotify ids.
+are matched by recording, through the run's `recording` numbers (or the
+Spotify id in runs saved before ids were dropped), so a repair that brings
+back the same recording under another name is judged once. Unresolved songs,
+and resolved ones in runs saved with neither, are matched by the curator's
+artist and title.
 The same judges run in production review, so their agreement is not
 independent verification. Paired results, source checks, failures and control
 runs are in [no-vocals-2026-09-13.md](no-vocals-2026-09-13.md).

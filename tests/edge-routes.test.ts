@@ -69,6 +69,9 @@ const { POST: recommendations } = await import(
 );
 const { POST: replaceSong } = await import("~/app/api/edge/replace-song/route");
 
+// A Deezer answer without an ISRC, matched only by its metadata.
+const NO_ISRC = "";
+
 function geminiPrompt(call: RecordedRequest | undefined): string | undefined {
 	const contents = call?.body.contents as
 		| { parts: { text: string }[] }[]
@@ -1321,7 +1324,7 @@ describe("playlist generation core", () => {
 								300,
 							),
 						),
-					deezer: (pick) => deezerTrack(pick, { bpm: 118 }),
+					deezer: (pick) => deezerTrack(pick, { bpm: 118, isrc: NO_ISRC }),
 				});
 				const lines = await readNdjson(
 					await createPlaylist(
@@ -1438,6 +1441,7 @@ describe("playlist generation core", () => {
 					lastfmTrack({ tags: ["synthwave", "electronic"], listeners: 90000 }),
 				deezer: (pick) =>
 					deezerTrack(pick, {
+						isrc: NO_ISRC,
 						bpm: 96,
 						gain: -8.1,
 						titleVersion: "(Original Mix)",
@@ -1595,6 +1599,7 @@ describe("playlist generation core", () => {
 				listenbrainz: () => Response.json([]),
 				deezer: (pick) =>
 					deezerTrack(pick, {
+						isrc: NO_ISRC,
 						rank: pick.artist === "Kavinsky" ? DEEZER : DEEZER - 1,
 					}),
 			});
@@ -1806,6 +1811,66 @@ describe("playlist generation core", () => {
 				},
 				matchedBy: { musicbrainz: "isrc", listenbrainz: "isrc" },
 			});
+		});
+
+		test("an answer whose ISRC differs from the recording's is not matched by its metadata", async () => {
+			const pick = { artist: "Kavinsky", title: "Nightcall" };
+			installFakeFetch({
+				musicbrainz: (asked) =>
+					musicbrainzRecordings([
+						{
+							title: asked.title,
+							credits: [asked.artist],
+							isrcs: ["FROTHER1"],
+							firstReleaseDate: "2005-01-01",
+						},
+					]),
+			});
+			const evidence = await gatherEvidence(pick, {
+				isrc: "FRRESOLVED1",
+				title: "Nightcall",
+				artists: ["Kavinsky"],
+				album: null,
+				durationMs: null,
+			});
+			expect(evidence.sources.musicbrainz).toBe("unknown");
+			expect(evidence.firstReleaseYear).toBeNull();
+		});
+
+		test("a remix is matched only by an answer naming the same remix", async () => {
+			const pick = { artist: "Kavinsky", title: "Nightcall" };
+			installFakeFetch({
+				musicbrainz: (asked) =>
+					musicbrainzRecordings([
+						{
+							title: "Nightcall (Venue B Remix)",
+							credits: [asked.artist],
+							firstReleaseDate: "2005-01-01",
+						},
+						{
+							title: "Nightcall - Second Remix",
+							credits: [asked.artist],
+							firstReleaseDate: "2008-01-01",
+						},
+						{
+							title: "Nightcall (Venue A Remix)",
+							credits: [asked.artist],
+							firstReleaseDate: "2012-01-01",
+						},
+					]),
+			});
+			const evidence = await gatherEvidence(pick, {
+				isrc: null,
+				title: "Nightcall - Venue A Remix",
+				artists: ["Kavinsky"],
+				album: null,
+				durationMs: null,
+			});
+			expect(evidence.firstReleaseYear).toEqual({
+				value: 2012,
+				source: "musicbrainz",
+			});
+			expect(evidence.matchedBy?.musicbrainz).toBe("metadata");
 		});
 
 		test("a recording neither source counts is reported as unknown, apart from mainstream", async () => {
@@ -4387,7 +4452,10 @@ describe("playlist generation core", () => {
 				spotify,
 				lastfm: listeners({ Golf: HIT, Hotel: HIT }),
 				deezer: (pick) =>
-					deezerTrack(pick, { rank: MAINSTREAM_LISTENERS.deezer }),
+					deezerTrack(pick, {
+						isrc: NO_ISRC,
+						rank: MAINSTREAM_LISTENERS.deezer,
+					}),
 			});
 			const lines = await create({ purpose: "room" });
 			expect(slots(lines).map((s) => [s.artist, s.origin])).toEqual(
@@ -5513,6 +5581,18 @@ describe("Spotify export", () => {
 				body: { uris: ["spotify:track:a", "spotify:track:b"] },
 			},
 		]);
+
+		// With every recording gone there is nothing to export, so Spotify is
+		// never asked to create an empty playlist.
+		calls.length = 0;
+		await expect(
+			caller.exportPlaylist({
+				name: "Late Night Drive",
+				description: "Synths for empty highways.",
+				songIds: [],
+			}),
+		).rejects.toMatchObject({ code: "BAD_REQUEST" });
+		expect(calls).toEqual([]);
 	});
 });
 

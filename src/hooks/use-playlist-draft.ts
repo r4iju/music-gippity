@@ -33,9 +33,16 @@ export function usePlaylistDraft(
 	// External system: hydrate the browser's localStorage draft after mount.
 	useEffect(() => {
 		try {
+			const stored = draftCacheRef.current
+				? null
+				: localStorage.getItem(storageKey);
+			let recovered = true;
 			const restored =
 				draftCacheRef.current ??
-				restoreDraft(localStorage.getItem(storageKey), setRecoveryWarning);
+				restoreDraft(stored, (warning) => {
+					recovered = false;
+					setRecoveryWarning(warning);
+				});
 			// Generated content is fetched by URL. Only an unacknowledged create keeps its retry key.
 			current.current =
 				restored.remote &&
@@ -51,6 +58,11 @@ export function usePlaylistDraft(
 					: restored;
 			draftCacheRef.current = current.current;
 			setState(current.current);
+			// A draft saved by an earlier build may still hold Spotify's details;
+			// write it back in the shape that keeps only Spotify ids.
+			const rewritten = serializeDraft(current.current);
+			if (stored !== null && recovered && rewritten !== stored)
+				localStorage.setItem(storageKey, rewritten);
 		} catch {
 			setStorageWarning(true);
 		}

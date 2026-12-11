@@ -9,6 +9,7 @@ import {
 	UNRESOLVED,
 } from "~/lib/resolution";
 import type { TrackDetails } from "~/lib/spotify-details";
+import { createLimiter } from "~/lib/track-lookup";
 import {
 	RateLimitGate,
 	SpotifyApiError,
@@ -393,55 +394,49 @@ export async function getTrack(
 	}
 }
 
-// Spotify's documented maximum page size.
-const PLAYLIST_ITEMS_PER_PAGE = 100;
-// A saved playlist holds at most 100 songs; the second page covers tracks the
-// listener added in Spotify, and any slot past it falls back to Get Track.
-const PLAYLIST_ITEM_PAGES = 2;
-
-type PlaylistTrack = Track & { linked_from?: { id: string } };
-
-interface PlaylistItemsPage {
-	items: { item?: PlaylistTrack | null; track?: PlaylistTrack | null }[];
-	next: string | null;
-}
+// Spotify's documented maximum for Get Several Tracks.
+export const TRACKS_PER_REQUEST = 50;
+// Get Track answers one recording per call, so the fallback sends a few at once.
+const TRACK_LOOKUPS_IN_FLIGHT = 4;
 
 /**
- * Spotify's current details for the recordings in one of the listener's
- * playlists, by recording id, read from the playlist's items. A recording
- * that no longer plays maps to null; one the listener took out of the
- * playlist in Spotify is absent, as is every recording of a playlist that is
- * no longer there.
+ * Spotify's current details for up to 50 recordings in the listener's market,
+ * by the id asked for; null when Spotify no longer returns one or it does not
+ * play there. Where Get Several Tracks is not offered, each recording is
+ * looked up on its own. Spotify's Developer Terms allow no stored copy, so
+ * callers keep the answer only in memory or the client's query cache.
  */
-export async function getPlaylistTrackDetails(
-	playlistId: string,
+export async function getTracks(
+	ids: string[],
 	token: string,
 ): Promise<Record<string, TrackDetails | null>> {
-	const details: Record<string, TrackDetails | null> = {};
-	for (let page = 0; page < PLAYLIST_ITEM_PAGES; page++) {
-		let answer: PlaylistItemsPage;
-		try {
-			({ body: answer } = await spotifyApi<PlaylistItemsPage>(
-				`/playlists/${encodeURIComponent(playlistId)}/items?limit=${PLAYLIST_ITEMS_PER_PAGE}&offset=${page * PLAYLIST_ITEMS_PER_PAGE}&market=${TOKEN_MARKET}`,
-				token,
-			));
-		} catch (error) {
-			if (error instanceof SpotifyApiError && error.status === 404)
-				return details;
+	try {
+		const { body } = await spotifyApi<{ tracks: (Track | null)[] }>(
+			`/tracks?ids=${ids.map(encodeURIComponent).join(",")}&market=${TOKEN_MARKET}`,
+			token,
+		);
+		// Answers come in the order asked, under the asked id even when relinked.
+		return Object.fromEntries(
+			ids.map((id, index) => {
+				const track = body.tracks[index];
+				return [id, track ? trackDetails(track) : null];
+			}),
+		);
+	} catch (error) {
+		if (
+			!(
+				error instanceof SpotifyApiError &&
+				(error.status === 403 || error.status === 404)
+			)
+		)
 			throw error;
-		}
-		for (const entry of answer.items) {
-			// `track` is the field's deprecated former name.
-			const track = entry.item ?? entry.track;
-			if (track?.type !== "track" || track.is_local || !track.id) continue;
-			const found = trackDetails(track);
-			details[track.id] = found;
-			// A relinked recording answers under another id than the one saved.
-			if (track.linked_from?.id) details[track.linked_from.id] = found;
-		}
-		if (!answer.next) break;
 	}
-	return details;
+	const lookUp = createLimiter(TRACK_LOOKUPS_IN_FLIGHT);
+	return Object.fromEntries(
+		await Promise.all(
+			ids.map(async (id) => [id, await lookUp(() => getTrack(id, token))]),
+		),
+	);
 }
 
 interface CreatePlaylistProps {

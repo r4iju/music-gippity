@@ -4,9 +4,8 @@ import { TEST_SESSION } from "./setup";
 
 const { playlistRouter } = await import("~/server/api/routers/playlist");
 const { createCallerFactory } = await import("~/server/api/trpc");
-const { createLimiter, trackLookups, TRACK_LOOKUPS_IN_FLIGHT } = await import(
-	"~/lib/track-lookup"
-);
+const { createBatcher } = await import("~/lib/track-lookup");
+const { TRACK_BATCH } = await import("~/hooks/use-track-details");
 
 const caller = createCallerFactory(playlistRouter)({
 	session: TEST_SESSION as never,
@@ -25,50 +24,56 @@ const spotifyTrack = (id: string) => ({
 
 const savedIds = Array.from({ length: 100 }, (_, index) => `track-${index}`);
 
-test("an exported playlist of up to 100 songs loads in at most two playlist-items requests", async () => {
-	// In Spotify the listener removed one of the saved songs, added two of
-	// their own, and one saved song no longer plays in their country.
-	const [removed = "", unplayable = "", ...kept] = savedIds;
-	const inSpotify = [unplayable, ...kept, "added-1", "added-2"];
+// The client's batcher in front of the router, as the views use it.
+const lookups = () =>
+	createBatcher(
+		async (ids) => (await caller.tracks({ ids })).tracks,
+		TRACK_BATCH,
+	);
+
+test("the rows on screen load in one Get Several Tracks request per 50, in the listener's market", async () => {
+	// One saved song no longer plays in the listener's country, one Spotify
+	// no longer returns, and one is answered under a relinked id.
+	const [unplayable = "", removed = "", relinked = ""] = savedIds;
+	const onScreen = savedIds.slice(0, 60);
 	const fake = installFakeFetch({
-		playlistItems: (_, params) => {
-			const offset = Number(params.get("offset") ?? 0);
-			const limit = Number(params.get("limit") ?? 20);
-			return Response.json({
-				items: inSpotify.slice(offset, offset + limit).map((id) => ({
-					item: { ...spotifyTrack(id), is_playable: id !== unplayable },
-				})),
-				next:
-					offset + limit < inSpotify.length
-						? `https://api.spotify.com/v1/playlists/exported/items?offset=${offset + limit}&limit=${limit}`
-						: null,
-				offset,
-				limit,
-				total: inSpotify.length,
-			});
-		},
+		tracks: (ids) =>
+			Response.json({
+				tracks: ids.map((id) =>
+					id === removed
+						? null
+						: {
+								...spotifyTrack(id === relinked ? "relinked-copy" : id),
+								is_playable: id !== unplayable,
+							},
+				),
+			}),
 	});
 
-	const { tracks } = await caller.playlistTracks({ playlistId: "exported" });
+	const load = lookups();
+	const answers = await Promise.all(onScreen.map((id) => load(id)));
 
 	const requests = fake.requests.map((request) => new URL(request.url));
-	expect(requests.length).toBeLessThanOrEqual(2);
-	for (const url of requests) {
-		expect(url.pathname).toBe("/v1/playlists/exported/items");
-		expect(url.searchParams.get("market")).toBe("from_token");
-	}
-	expect(tracks[unplayable]).toBeNull();
-	expect(tracks[kept.at(-1) ?? ""]?.title).toBe("Title track-99");
+	expect(requests.map((url) => url.pathname)).toEqual([
+		"/v1/tracks",
+		"/v1/tracks",
+	]);
 	expect(
-		trackLookups({ ids: savedIds, seen: new Set(savedIds), items: tracks }),
-	).toEqual([removed]);
+		requests.map((url) => url.searchParams.get("ids")?.split(",").length),
+	).toEqual([50, 10]);
+	for (const url of requests)
+		expect(url.searchParams.get("market")).toBe("from_token");
+	expect(answers[0]).toBeNull();
+	expect(answers[1]).toBeNull();
+	expect(answers[2]?.title).toBe("Title relinked-copy");
+	expect(answers.at(-1)?.title).toBe("Title track-59");
 });
 
-test("an unexported playlist looks up only the rows on screen, never more than the bound at once", async () => {
-	const onScreen = savedIds.slice(0, 10);
+test("where Get Several Tracks is not offered, each recording is looked up on its own, a few at once", async () => {
 	let inFlight = 0;
 	let most = 0;
 	const fake = installFakeFetch({
+		tracks: () => new Response("forbidden", { status: 403 }),
 		track: async (id) => {
 			inFlight++;
 			most = Math.max(most, inFlight);
@@ -77,42 +82,40 @@ test("an unexported playlist looks up only the rows on screen, never more than t
 			return Response.json(spotifyTrack(id));
 		},
 	});
-	const lookUp = createLimiter(TRACK_LOOKUPS_IN_FLIGHT);
+	const onScreen = savedIds.slice(0, 10);
 
-	const answers = await Promise.all(
-		trackLookups({ ids: savedIds, seen: new Set(onScreen) }).map((id) =>
-			lookUp(() => caller.track({ id })),
-		),
-	);
+	const { tracks } = await caller.tracks({ ids: onScreen });
 
-	expect(answers.map((answer) => answer.track?.title)).toEqual(
+	expect(onScreen.map((id) => tracks[id]?.title)).toEqual(
 		onScreen.map((id) => `Title ${id}`),
 	);
-	expect(most).toBe(TRACK_LOOKUPS_IN_FLIGHT);
-	const requests = fake.requests.map((request) => new URL(request.url));
-	expect(requests.map((url) => url.pathname)).toEqual(
+	expect(most).toBe(4);
+	const singles = fake.requests
+		.map((request) => new URL(request.url))
+		.filter((url) => url.pathname !== "/v1/tracks");
+	expect(singles.map((url) => url.pathname)).toEqual(
 		onScreen.map((id) => `/v1/tracks/${id}`),
 	);
-	expect(
-		requests.every((url) => url.searchParams.get("market") === "from_token"),
-	).toBe(true);
 });
 
 test("a recording Spotify no longer returns is gone, while a lapsed sign-in and an unavailable Spotify fail with different causes", async () => {
 	installFakeFetch();
-	expect(await caller.track({ id: "removed" })).toEqual({ track: null });
-	expect(await caller.playlistTracks({ playlistId: "deleted" })).toEqual({
-		tracks: {},
+	expect(await caller.tracks({ ids: ["removed"] })).toEqual({
+		tracks: { removed: null },
 	});
 	for (const [status, code] of [
 		[401, "UNAUTHORIZED"],
 		[503, "SERVICE_UNAVAILABLE"],
 	] as const) {
 		const refuse = () => new Response("no", { status });
-		installFakeFetch({ track: refuse, playlistItems: refuse });
-		await expect(caller.track({ id: "a" })).rejects.toMatchObject({ code });
-		await expect(
-			caller.playlistTracks({ playlistId: "a" }),
-		).rejects.toMatchObject({ code });
+		installFakeFetch({ tracks: refuse, track: refuse });
+		await expect(caller.tracks({ ids: ["a"] })).rejects.toMatchObject({
+			code,
+		});
 	}
+});
+
+test("a lookup asks for at most 50 recordings", async () => {
+	installFakeFetch();
+	await expect(caller.tracks({ ids: savedIds.slice(0, 51) })).rejects.toThrow();
 });

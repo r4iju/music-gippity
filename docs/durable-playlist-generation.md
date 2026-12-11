@@ -40,4 +40,18 @@ Publication runs after commit and is coalesced, failure-isolated and bounded to 
 3. Apply only `0007` (`ALTER TABLE song DROP COLUMN preview_url;`), and no other migration, then verify `SELECT COUNT(*) FROM pragma_table_info('song') WHERE name = 'preview_url';` returns 0 and the `song` row count is unchanged.
 4. Rollback after 0007 means redeploying the new build, not the old one. To run an older build, first re-add the nullable column (`ALTER TABLE song ADD COLUMN preview_url text;`).
 
+### Removing stored Spotify content (0008, 0009, then 0010)
+
+Spotify's Developer Terms allow storing Spotify ids but not copies of Spotify content. Release 1 stops writing it and scrubs what is stored; release 2 drops the emptied album columns. Production has no migration ledger, so apply each file by hand and never run `db:migrate`.
+
+Release 1, before its deploy:
+
+1. Apply only `0008_song_persisted_fields.sql`. It adds the nullable `song` columns `origin`, `resolution`, `reason` and `evidence`; the deployed build ignores them. Verify `SELECT COUNT(*) FROM pragma_table_info('song') WHERE name IN ('origin','resolution','reason','evidence');` returns 4.
+2. Apply only `0009_scrub_spotify_content.sql`. It empties the album columns, rewrites drafts and generation state to the persisted song shape (which the deployed build still reads), and clears finished checkpoints' Spotify-bearing outputs. Verify the `song`, `playlist_draft`, `playlist_generation` and `generation_checkpoint` row counts are unchanged and `SELECT COUNT(*) FROM song WHERE album_title IS NOT NULL OR album_image IS NOT NULL OR album_year IS NOT NULL;` returns 0.
+3. Deploy. A rollback to the previous build is safe: it reads the scrubbed rows and ignores the new columns. After rolling forward again, apply `0009` once more.
+
+`0009` is idempotent. The previous build keeps writing album fields and full songs until the deploy and while its in-flight generations drain, so release 2 runs the scrub again before it drops the columns.
+
+Release 2 (`0010`) drops the album columns. Apply it only after release 1 is Ready and its old-build generations have drained (step 2 of the `0007` procedure), then follow the steps in that PR.
+
 Diagnostics use `component: playlist-generation` with create-acknowledged, dispatch/deferred, stage-reservation, checkpoint-reused-after-ack-loss, paid-outcome-ambiguous, committed and cancel-requested events. Creation joins playlist/generation identifiers; stage events include the Workflow owner and attempt. Browser reconnect diagnostics contain only playlist ID, revision and cursor. Provider request logging omits full prompts and error response bodies. Checkpoint/product contents remain private application data, not diagnostic payloads.

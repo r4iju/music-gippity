@@ -2,12 +2,10 @@ import "./live";
 import { expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { type Judgment, judgePlaylist } from "./judge";
-import { withoutSpotifyContent } from "./report";
+import { recordingKey as key, savedRunReplacer } from "./report";
 import type { RunResult } from "./runner";
 
 const print = (text: string) => process.stdout.write(`${text}\n`);
-const key = (song: RunResult["songs"][number]) =>
-	song.songId ?? `${song.artist}/${song.title}`;
 const cell = (value: string) =>
 	value.replaceAll("|", "\\|").replaceAll("\n", " ");
 
@@ -26,10 +24,11 @@ test(
 			judge: Judgment;
 		}[] = [];
 		const errors: string[] = [];
+		const replacer = savedRunReplacer();
 		const save = async () => {
 			await writeFile(
 				`${stem}.json`,
-				JSON.stringify({ sources, records, errors }, withoutSpotifyContent, 2),
+				JSON.stringify({ sources, records, errors }, replacer, 2),
 			);
 			const lines = [
 				"# Paired vocal repair comparison",

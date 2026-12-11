@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { ENGINE_IDS, type EngineId } from "~/lib/engines";
 import { type Judgment, judgePlaylist } from "./judge";
-import { type CaseRecord, withoutSpotifyContent } from "./report";
+import { type CaseRecord, savedRunReplacer } from "./report";
 import {
 	changedVerdicts,
 	type Paraphrase,
@@ -57,12 +57,13 @@ test(
 			}[];
 		}[] = [];
 		const errors: string[] = [];
+		const replacer = savedRunReplacer();
 		const save = async () => {
 			await writeFile(
 				`${stem}.json`,
 				JSON.stringify(
 					{ sources, judgeEngine, seed, records, errors },
-					withoutSpotifyContent,
+					replacer,
 					2,
 				),
 			);
