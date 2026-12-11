@@ -2,6 +2,7 @@ import "./live";
 import { expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { type Judgment, judgePlaylist } from "./judge";
+import { withoutSpotifyContent } from "./report";
 import type { RunResult } from "./runner";
 
 const print = (text: string) => process.stdout.write(`${text}\n`);
@@ -28,7 +29,7 @@ test(
 		const save = async () => {
 			await writeFile(
 				`${stem}.json`,
-				JSON.stringify({ sources, records, errors }, null, 2),
+				JSON.stringify({ sources, records, errors }, withoutSpotifyContent, 2),
 			);
 			const lines = [
 				"# Paired vocal repair comparison",
@@ -63,7 +64,7 @@ test(
 					);
 					const after = result.songs.some((track) => key(track) === key(song));
 					lines.push(
-						`| ${cell(song.spotifyRecording?.artists.join(", ") ?? song.artist)} — ${cell(song.spotifyRecording?.title ?? song.title)} | ${before ? "yes" : ""} | ${after ? "yes" : ""} | ${assessment?.verdict} | ${cell(assessment?.reason ?? "missing")} |`,
+						`| ${cell(song.artist)} — ${cell(song.title)} | ${before ? "yes" : ""} | ${after ? "yes" : ""} | ${assessment?.verdict} | ${cell(assessment?.reason ?? "missing")} |`,
 					);
 				}
 				lines.push("");

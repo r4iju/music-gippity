@@ -11,9 +11,9 @@ import {
 	poolMatch,
 	swapPool,
 } from "./candidate-swap";
-import { loadListener } from "./listener";
+import { liveListener } from "./listener";
 import { clientCredentialsToken } from "./live";
-import type { CaseRecord } from "./report";
+import { type CaseRecord, withoutSpotifyContent } from "./report";
 import { type RunResult, runCase } from "./runner";
 
 const print = (text: string) => process.stdout.write(`${text}\n`);
@@ -77,7 +77,11 @@ test(
 		const save = async () => {
 			await writeFile(
 				`${stem}.json`,
-				JSON.stringify({ sources, records, skipped, errors }, null, 2),
+				JSON.stringify(
+					{ sources, records, skipped, errors },
+					withoutSpotifyContent,
+					2,
+				),
 			);
 			const lines = [
 				"# Candidate swap",
@@ -111,7 +115,7 @@ test(
 			await writeFile(`${stem}.md`, `${lines.join("\n")}\n`);
 		};
 		TEST_SESSION.user.accessToken = await clientCredentialsToken();
-		const listener = await loadListener();
+		const listener = await liveListener();
 		print(`Artifacts: ${stem}.{json,md}`);
 		let runs = 0;
 		for (const target of saved) {

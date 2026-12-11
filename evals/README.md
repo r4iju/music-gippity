@@ -1,8 +1,9 @@
 # Evals
 
 Live evaluations call the real engines and the dev Spotify app, so they cost
-money and read `.env.development`. Authentication and database writes are
-faked by the test preload.
+money and read `.env.development`. Authentication and the app's database
+writes are faked by the test preload; the eval reads the listener's account
+itself (see [Listener](#listener)).
 
 ## Curator eval
 
@@ -51,7 +52,12 @@ labels.
 Each run writes JSON and a Markdown report to `results/` (gitignored). JSON
 holds the source revision and dirty state, system and rendered prompts, model
 and settings, rubrics, description, song emissions, final tracks, and the
-judge's input and raw response. Generation results are saved before judging
+judge's input and raw response. Spotify's Developer Terms allow no stored copy
+of Spotify Content, so every eval writes songs as the curator named them,
+with their open-database evidence, and drops Spotify ids, ISRCs, Spotify's
+titles, credits, album and artwork, and familiarity
+(`withoutSpotifyContent` in `report.ts`). The Markdown says whether a song
+resolved, not where. Generation results are saved before judging
 and reports update after every case. Structural failures (wrong count,
 repeated artists, missing metadata, under 80% resolved on Spotify) and failed
 or incomplete judge responses fail the command after saving; musical
@@ -73,8 +79,15 @@ MusicBrainz country (an artist without country evidence counts as unknown),
 "first release years" spans the MusicBrainz first-release years with their
 median, "long tail" counts recordings not mainstream or of
 unknown popularity, and "Deezer counted" counts recordings only Deezer's rank
-counted. The report and console end with the distinct artists across all
-cases, in total and per engine. These columns are report-only and never fail
+counted. "Identity-level evidence" counts resolved recordings for which an
+open database answered with the recording's own ISRC; evidence sources are
+asked about the pick and matched to the recording inside the app, so this is
+the precision a change to the lookups can lose. Results saved before matches
+were recorded count a MusicBrainz or Deezer answer, since both were then asked
+by ISRC. The report and console end with the distinct artists across all
+cases, in total and per engine, and with identity-level evidence across the
+run, the figure to compare before and after such a change. These columns are
+report-only and never fail
 the command; results saved before the evidence or per-source counts existed
 show `n/a`. Overlap is
 computed against the latest earlier run with the same brief, count,
@@ -131,7 +144,8 @@ offer of the run from another brief that shares the fewest artists with it
 each other). The real search still runs; the curator only sees the swapped
 offer. The report counts final picks whose artist, or a credited artist, is
 in the real pool, the swapped pool, both or neither, beside the same count
-for the saved run. Picks that follow the swapped pool show the curator uses
+for the saved run, which keeps no Spotify credits and so counts by the
+pick's artist alone. Picks that follow the swapped pool show the curator uses
 candidates; picks that still match the real pool came from its own knowledge
 of the brief. This is a full generation, so it costs what `bun run eval` does
 for those cases, without the judge. Output goes to
@@ -140,17 +154,20 @@ for those cases, without the judge. Output goes to
 The swap is an eval-only argument to the create route (`runCase`'s
 `swapCandidates`); production never passes one.
 
-### Listener snapshot
+### Listener
 
 The eval's Spotify token is client-credentials, which cannot read an account,
-so the listener comes from `listener.json`: saved tracks, top tracks and
-recent plays that the route reads in place of Spotify's `/me` endpoints. The
-committed snapshot is a fictional persona built from public catalogue tracks,
-not anyone's account. To evaluate against a real account run
-`bun run eval:snapshot-listener` (`EVAL_LISTENER=<Spotify account id>` picks
-one when several are stored) and keep the result out of commits: it is
-listening history. Known and budget columns only compare between runs on the
-same snapshot.
+so `bun run eval` and `bun run eval:candidate-swap` read the listener from a
+signed-in account at the start of the run: saved tracks, top tracks and
+recent plays, which the route reads in place of Spotify's `/me` endpoints.
+The account comes from the database `.env.development` points at, so sign in
+once to the app running on that env file (`bun run dev`) and keep its
+database running. With several Spotify accounts stored, choose one with
+`EVAL_LISTENER=<Spotify account id>`; the error lists them. The known set is
+read once per run, held in memory so every case sees the same account, and
+gone when the run exits: it is the listener's listening history, so nothing
+writes it to disk and no snapshot is committed. Known and budget columns only
+compare between runs close enough in time that the account has not changed.
 
 Nor does that token carry a market, so the eval's searches are restricted to
 `EVAL_SPOTIFY_MARKET` (default `US`) where the app uses the listener's own.
@@ -171,16 +188,18 @@ voices" and "instrumental", Spanish "sin voces", "sin voz" and
 repair. The reviewer decides whether the brief prohibits all voices; focus or
 study alone, mostly instrumental, and vocals-welcome briefs do not.
 
-Live eval JSON keeps the original resolved snapshot, the actual Spotify
-identity, review prompts, per-track reasons, uncertainty and every proposed
-substitute's outcome. To compare saved runs:
+Live eval JSON keeps the songs before repair, review prompts, per-track
+reasons, uncertainty and every proposed substitute's outcome, all as the
+curator named them. To compare saved runs:
 
 ```sh
 EVAL_INPUTS=evals/results/run1.json,evals/results/run2.json bun run eval:compare-vocals
 ```
 
-Both judges assess the union of before and after recordings once against the
-exact brief, so an unchanged recording gets the same verdict on both sides.
+Both judges assess the union of before and after songs once against the
+exact brief, so an unchanged song gets the same verdict on both sides. Songs
+are matched by the curator's artist and title, since saved runs keep no
+Spotify ids.
 The same judges run in production review, so their agreement is not
 independent verification. Paired results, source checks, failures and control
 runs are in [no-vocals-2026-09-13.md](no-vocals-2026-09-13.md).

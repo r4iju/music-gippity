@@ -15,7 +15,7 @@ import {
 } from "~/lib/playlist-stream";
 import { popularityBudget } from "~/lib/popularity";
 import { enrichSongWithSpotify, intoSlot } from "~/server/api/create-playlist";
-import { gatherEvidence } from "~/server/api/evidence";
+import { evidenceSubject, gatherEvidence } from "~/server/api/evidence";
 import { familiarityOf } from "~/server/api/known";
 import {
 	budgetEvent,
@@ -115,13 +115,7 @@ class CheckingSession {
 		this.signal.throwIfAborted();
 		let pending = this.evidenceCache.get(song.songId);
 		if (!pending) {
-			pending = gatherEvidence({
-				isrc: song.resolution?.isrc ?? null,
-				title: song.spotifyRecording?.title ?? song.title,
-				artist: song.spotifyRecording?.artists[0] ?? song.artist,
-				album: song.albumTitle ?? null,
-				durationMs: song.spotifyRecording?.durationMs ?? null,
-			});
+			pending = gatherEvidence(...evidenceSubject(song));
 			this.evidenceCache.set(song.songId, pending);
 		}
 		return pending;

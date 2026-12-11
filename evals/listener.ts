@@ -1,57 +1,106 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { z } from "zod";
+import { createClient } from "@libsql/client";
+import { and, eq } from "drizzle-orm";
+import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { env } from "~/env.mjs";
-import type { Listener } from "~/server/api/listener";
+import { type Listener, spotifyListener } from "~/server/api/listener";
+import type { KnownRecording } from "~/server/api/spotify";
+import * as schema from "~/server/schema";
+import { spotifyTokenFor } from "~/server/spotify-credentials";
+import { refreshSpotifyToken } from "~/server/spotify-token";
 
-const RecordingSchema = z.object({
-	id: z.string().nullable(),
-	isrc: z.string().nullable(),
-	artists: z.array(z.string()),
-});
-
-/** A listener's account as `bun run eval:snapshot-listener` froze it. */
-export const SnapshotSchema = z.object({
-	takenAt: z.string(),
-	savedTracks: z.array(RecordingSchema),
-	topTracks: z.array(RecordingSchema),
-	recentTracks: z.array(RecordingSchema),
-});
-export type ListenerSnapshot = z.infer<typeof SnapshotSchema>;
-
-export const SNAPSHOT_PATH = path.join(import.meta.dir, "listener.json");
+export interface KnownSet {
+	savedTracks: KnownRecording[];
+	topTracks: KnownRecording[];
+	recentTracks: KnownRecording[];
+}
 
 /**
- * A listener whose account never changes, so runs stay comparable. The
- * eval's client-credentials token has no market of its own, so searches use
- * the one given.
+ * A listener whose known set is already in hand. The eval's
+ * client-credentials token has no market of its own, so searches use the
+ * one given.
  */
-export const fixtureListener = (
-	snapshot: ListenerSnapshot,
-	market: string,
-): Listener => ({
+export const memoryListener = (known: KnownSet, market: string): Listener => ({
 	market,
-	savedTracks: async () => snapshot.savedTracks,
-	topTracks: async () => snapshot.topTracks,
-	recentTracks: async () => snapshot.recentTracks,
+	savedTracks: async () => known.savedTracks,
+	topTracks: async () => known.topTracks,
+	recentTracks: async () => known.recentTracks,
 });
 
 /**
- * The committed snapshot as a listener. A missing snapshot fails the run:
- * without one the known and budget columns read as errors, as they did
- * under a client-credentials token.
+ * Reads an account's known set once and holds it, so every case of a run
+ * sees the same account.
  */
-export async function loadListener(
-	file = SNAPSHOT_PATH,
-	market = env.EVAL_SPOTIFY_MARKET,
+export async function heldListener(
+	account: Listener,
+	market: string,
 ): Promise<Listener> {
-	let raw: string;
-	try {
-		raw = await readFile(file, "utf8");
-	} catch {
-		throw new Error(
-			`No listener snapshot at ${file}; run \`bun run eval:snapshot-listener\``,
+	const [savedTracks, topTracks, recentTracks] = await Promise.all([
+		account.savedTracks(),
+		account.topTracks(),
+		account.recentTracks(),
+	]);
+	return memoryListener({ savedTracks, topTracks, recentTracks }, market);
+}
+
+/**
+ * An access token for the Spotify account the eval reads as its listener.
+ * With several accounts stored, `wanted` names one by its Spotify account id.
+ */
+export async function listenerToken(
+	db: LibSQLDatabase<typeof schema>,
+	wanted?: string,
+): Promise<string> {
+	const spotify = eq(schema.accounts.provider, "spotify");
+	const accounts = await db
+		.select({
+			id: schema.accounts.providerAccountId,
+			userId: schema.accounts.userId,
+			name: schema.users.name,
+			email: schema.users.email,
+		})
+		.from(schema.accounts)
+		.innerJoin(schema.users, eq(schema.accounts.userId, schema.users.id))
+		.where(
+			wanted
+				? and(spotify, eq(schema.accounts.providerAccountId, wanted))
+				: spotify,
 		);
+	const [account] = accounts;
+	if (!account || accounts.length > 1)
+		throw new Error(
+			accounts.length
+				? `Choose a listener with EVAL_LISTENER=<Spotify account id>: ${accounts
+						.map(
+							(candidate) =>
+								`${candidate.id} (${candidate.name ?? "?"}, ${candidate.email ?? "no email"})`,
+						)
+						.join(", ")}`
+				: `No Spotify account${wanted ? ` ${wanted}` : ""} is linked; sign in to the app on this env file first`,
+		);
+	return (await spotifyTokenFor(db, account.userId, refreshSpotifyToken))
+		.accessToken;
+}
+
+/**
+ * The listener read live from a signed-in account in the eval's database.
+ * The known set stays in memory and is gone when the run exits: it is
+ * listening history, which Spotify's terms forbid keeping a copy of.
+ */
+export async function liveListener(
+	market = env.EVAL_SPOTIFY_MARKET,
+	wanted = process.env.EVAL_LISTENER,
+): Promise<Listener> {
+	// The test preload stubs the app's database module, so the eval opens
+	// its own connection.
+	const client = createClient({
+		url: env.TURSO_DATABASE_URL,
+		authToken: env.TURSO_AUTH_TOKEN,
+	});
+	let token: string;
+	try {
+		token = await listenerToken(drizzle(client, { schema }), wanted);
+	} finally {
+		client.close();
 	}
-	return fixtureListener(SnapshotSchema.parse(JSON.parse(raw)), market);
+	return heldListener(spotifyListener(token), market);
 }
