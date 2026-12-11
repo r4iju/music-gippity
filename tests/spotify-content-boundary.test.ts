@@ -12,11 +12,17 @@ import {
 } from "../evals/report";
 import { runCase } from "../evals/runner";
 import {
+	type AskedPick,
 	artistOf,
+	deezerTracks,
+	type FakeProviders,
 	geminiStream,
 	installFakeFetch,
 	lastfmApi,
+	listenbrainzPopularity,
+	lrclibRecord,
 	musicbrainzArtists,
+	musicbrainzRecording,
 	openaiStream,
 	post,
 	type RecordedRequest,
@@ -160,11 +166,35 @@ const engine = (prompt: string): string => {
 	return "";
 };
 
+/** The catalogue hit's ISRC for an artist, as the fake Spotify issues it. */
+const catalogueIsrc = (artist: string) =>
+	`ZZISRC3K${artist.replace(/\W+/g, "-").toLowerCase()}`;
+
+/**
+ * Open databases that know every pick's recording, by its ISRC, so each
+ * source's follow-up lookups run too. Their answers may echo Spotify's
+ * values; only what the app sends them is checked.
+ */
+const openDatabases: Partial<FakeProviders> = {
+	musicbrainz: (pick: AskedPick) =>
+		musicbrainzRecording(pick, {
+			mbid: `mb-${pick.artist}`,
+			isrcs: [catalogueIsrc(pick.artist)],
+		}),
+	listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 4200),
+	// A two-word title reads as part of the artist; the ISRC still matches.
+	deezer: (pick) => {
+		const artist = /^Artist [A-Z]/.exec(pick.artist)?.[0] ?? "";
+		return deezerTracks([{ ...pick, isrc: catalogueIsrc(artist) }]);
+	},
+	lrclib: (pick) => lrclibRecord(pick, { instrumental: true }),
+};
+
 /**
  * Providers for a generation that reads the account, resolves, reviews,
  * replaces and reranks.
  */
-function installSentinelProviders() {
+function installSentinelProviders(overrides: Partial<FakeProviders> = {}) {
 	appSongRows.push({ songId: "ZZAPPSONGID9R", artist: "ZZ-APP-ARTIST-9R" });
 	return installFakeFetch({
 		intent: () =>
@@ -217,11 +247,12 @@ function installSentinelProviders() {
 		topTracks: () => Response.json({ items: [accountTrack("TOP", "5M")] }),
 		recent: () =>
 			Response.json({ items: [{ track: accountTrack("RECENT", "2W") }] }),
+		...overrides,
 	});
 }
 
-async function generate() {
-	const fake = installSentinelProviders();
+async function generate(overrides: Partial<FakeProviders> = {}) {
+	const fake = installSentinelProviders(overrides);
 	const lines = await readNdjson(
 		await createPlaylist(
 			post("/api/edge/create-playlist", {
@@ -368,6 +399,50 @@ test("the eval judge and what an eval saves carry nothing read from Spotify", as
 	expect(
 		SPOTIFY_SENTINELS.filter((sentinel) => saved.includes(sentinel)),
 	).toEqual([]);
+});
+
+const SPOTIFY_HOSTS = ["api.spotify.com", "accounts.spotify.com"];
+
+const thirdPartyCalls = (fake: FakeProviders) =>
+	[...fake.intentReads, ...fake.scenePlans, ...fake.requests].filter(
+		(request) => !SPOTIFY_HOSTS.includes(new URL(request.url).hostname),
+	);
+
+test("nothing read from Spotify reaches a third-party host, while evidence is matched to every recording", async () => {
+	const { fake, lines } = await generate(openDatabases);
+
+	const leaks = thirdPartyCalls(fake).flatMap((call) => {
+		const sent = [
+			call.url,
+			JSON.stringify(call.headers),
+			JSON.stringify(call.body),
+		].join("\n");
+		return SPOTIFY_SENTINELS.filter((sentinel) => sent.includes(sentinel)).map(
+			(sentinel) => `${sentinel} to ${call.url.slice(0, 80)}`,
+		);
+	});
+	expect(leaks).toEqual([]);
+
+	// Every source was asked, follow-ups included, and the answers were still
+	// matched to the recordings by ISRC inside the app.
+	const hosts = new Set(
+		thirdPartyCalls(fake).map((call) => new URL(call.url).hostname),
+	);
+	for (const host of [
+		"musicbrainz.org",
+		"api.listenbrainz.org",
+		"api.deezer.com",
+		"lrclib.net",
+		"ws.audioscrobbler.com",
+	])
+		expect(hosts).toContain(host);
+	const evidence = lines.filter((l) => l.kind === "evidence");
+	expect(evidence.length).toBeGreaterThan(0);
+	for (const line of evidence)
+		expect(line.evidence).toMatchObject({
+			matchedBy: { musicbrainz: "isrc", deezer: "isrc" },
+			listeners: { value: 4200, source: "listenbrainz" },
+		});
 });
 
 test("login asks for the known set only, and the app reads no top artists", async () => {

@@ -14,6 +14,7 @@ import {
 	distinctArtists,
 	type EvalRun,
 	historicalResults,
+	identityLevelEvidence,
 	overlap,
 	renderReport,
 	summaryRow,
@@ -161,6 +162,7 @@ test(
 		run.complete = true;
 		await save();
 		print(distinctArtists(run.records));
+		print(identityLevelEvidence(run.records));
 		print(`Review: ${stem}.md`);
 		expect(
 			run.records.flatMap((record) =>
