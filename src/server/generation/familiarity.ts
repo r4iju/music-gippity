@@ -52,13 +52,18 @@ export async function withFamiliarity(
 		...snapshot,
 		playlist: {
 			...snapshot.playlist,
-			songs: snapshot.playlist.songs.map((song) => ({
-				...song,
-				familiarity: familiarityOf(
-					known,
-					(song.songId && recordings.get(song.songId)) || song,
-				),
-			})),
+			songs: snapshot.playlist.songs.map((song) => {
+				// A recording streamed before its phase's checkpoint completes has
+				// no ISRC or credits to compare yet, so it waits for its marker.
+				if (song.songId && !recordings.has(song.songId)) return song;
+				return {
+					...song,
+					familiarity: familiarityOf(
+						known,
+						(song.songId && recordings.get(song.songId)) || song,
+					),
+				};
+			}),
 		},
 	};
 }

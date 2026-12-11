@@ -61,6 +61,39 @@ export function withoutSpotifyContent(
 	return value;
 }
 
+/** A song as a run saved it: `recording` stands in for its Spotify id. */
+interface SavedSong {
+	artist: string;
+	title: string;
+	songId?: string | null;
+	recording?: number;
+}
+
+/**
+ * The replacer for every save of one run: `withoutSpotifyContent`, with each
+ * resolved song numbered in `recording`, the same number for the same
+ * recording throughout the run and nothing that carries over to another.
+ */
+export function savedRunReplacer() {
+	const recordings = new Map<string, number>();
+	return function (this: unknown, key: string, value: unknown): unknown {
+		const kept = withoutSpotifyContent.call(this, key, value);
+		const songId = (kept as SavedSong | null)?.songId;
+		if (typeof kept !== "object" || typeof songId !== "string" || !songId)
+			return kept;
+		if (!recordings.has(songId)) recordings.set(songId, recordings.size + 1);
+		return { ...kept, recording: recordings.get(songId) };
+	};
+}
+
+/** Whether a song resolved, live or as saved. */
+const resolved = (song: SavedSong) => !!song.songId || !!song.recording;
+
+/** The recording a song stands for, else the curator's pick. */
+export const recordingKey = (song: SavedSong) =>
+	song.songId ??
+	(song.recording ? `#${song.recording}` : `${song.artist}/${song.title}`);
+
 interface PreviousResult {
 	brief: string;
 	engine: string;
@@ -267,12 +300,12 @@ const identityLevel = (evidence: Evidence) =>
 /** Resolved recordings with identity-level evidence, or null before evidence existed. */
 const identityCoverage = (result: RunResult) => {
 	if (!evidenceOf(result)) return null;
-	const resolved = result.songs.filter((song) => song.songId);
+	const found = result.songs.filter(resolved);
 	return {
-		identified: resolved.filter(
+		identified: found.filter(
 			(song) => song.evidence && identityLevel(song.evidence),
 		).length,
-		resolved: resolved.length,
+		resolved: found.length,
 	};
 };
 
@@ -411,7 +444,7 @@ export function renderReport(run: EvalRun): string {
 						)
 					: undefined;
 			lines.push(
-				`| ${index + 1} | ${cell(song.artist)} — ${cell(song.title)} | ${song.songId ? "yes" : "unresolved"} | ${track?.verdict ?? "not assessed"} | ${cell(track?.reason ?? "Judge incomplete or failed")} |`,
+				`| ${index + 1} | ${cell(song.artist)} — ${cell(song.title)} | ${resolved(song) ? "yes" : "unresolved"} | ${track?.verdict ?? "not assessed"} | ${cell(track?.reason ?? "Judge incomplete or failed")} |`,
 			);
 		}
 		lines.push("");

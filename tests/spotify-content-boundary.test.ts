@@ -52,8 +52,8 @@ const delegate = <T extends object>(target: () => T | undefined) =>
 		},
 	});
 mock.module("~/server/generation/store", () => ({
-	generationRuns: delegate(() => stores.runs),
-	generations: delegate(() => stores.legacy),
+	getRunRepository: () => delegate(() => stores.runs),
+	getGenerationRepository: () => delegate(() => stores.legacy),
 }));
 const workflow = await import("workflow");
 mock.module("workflow", () => ({
@@ -442,10 +442,8 @@ const thirdPartyCalls = (fake: FakeProviders) =>
 		(request) => !SPOTIFY_HOSTS.includes(new URL(request.url).hostname),
 	);
 
-test("nothing read from Spotify reaches a third-party host, while evidence is matched to every recording", async () => {
-	const { fake, lines } = await generate(openDatabases);
-
-	const leaks = thirdPartyCalls(fake).flatMap((call) => {
+const thirdPartyLeaks = (fake: FakeProviders) =>
+	thirdPartyCalls(fake).flatMap((call) => {
 		const sent = [
 			call.url,
 			JSON.stringify(call.headers),
@@ -455,7 +453,21 @@ test("nothing read from Spotify reaches a third-party host, while evidence is ma
 			(sentinel) => `${sentinel} to ${call.url.slice(0, 80)}`,
 		);
 	});
-	expect(leaks).toEqual([]);
+
+test("nothing read from Spotify reaches a third-party host, while evidence is matched to every recording", async () => {
+	const { fake, lines } = await generate(openDatabases);
+
+	expect(thirdPartyLeaks(fake)).toEqual([]);
+	// Lyrics and Deezer searches carry only the pick, so no Spotify number
+	// (a duration, a year) can ride along.
+	for (const call of thirdPartyCalls(fake)) {
+		const url = new URL(call.url);
+		const asked = [...url.searchParams.keys()].sort();
+		if (url.hostname === "lrclib.net")
+			expect(asked).toEqual(["artist_name", "track_name"]);
+		if (url.hostname === "api.deezer.com" && url.pathname === "/search")
+			expect(asked).toEqual(["limit", "q"]);
+	}
 
 	// Every source was asked, follow-ups included, and the answers were still
 	// matched to the recordings by ISRC inside the app.
@@ -597,6 +609,35 @@ async function storedSentinels(
 	return found;
 }
 
+/**
+ * Spotify's numbers about a recording a saved row holds: any album column still in
+ * the table, or a duration or release year in any stored JSON.
+ */
+async function storedSpotifyNumbers(client: import("@libsql/client").Client) {
+	const songColumns = await client.execute("PRAGMA table_info(song)");
+	const albumColumns = songColumns.rows
+		.map((row) => String(row.name))
+		.filter((name) => name.startsWith("album_"));
+	const albums = albumColumns.length
+		? await client.execute(
+				`SELECT COUNT(*) AS n FROM song WHERE ${albumColumns.map((name) => `${name} IS NOT NULL`).join(" OR ")}`,
+			)
+		: undefined;
+	const found = Number(albums?.rows[0]?.n) ? ["album fields in song"] : [];
+	const tables = await client.execute(
+		"SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+	);
+	for (const { name } of tables.rows) {
+		const { rows, columns } = await client.execute(`SELECT * FROM "${name}"`);
+		for (const row of rows)
+			for (const column of columns)
+				for (const key of ['"durationMs"', '"albumYear"', '"duration_ms"'])
+					if (String(row[column] ?? "").includes(key))
+						found.push(`${key} in ${name}.${column}`);
+	}
+	return found;
+}
+
 /** Spotify's answer today for a recording the playlist holds. */
 const currentTrack = (id: string) => ({
 	type: "track",
@@ -649,23 +690,14 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 			songs: draft.songs,
 		});
 		expect(await storedSentinels(client)).toEqual([]);
+		expect(await storedSpotifyNumbers(client)).toEqual([]);
 
-		// In Spotify the first recording no longer plays and the listener took
-		// the last one out of the exported playlist; the rest is as Spotify has
-		// it now.
-		const [gone = "", kept = "", edited = ""] = draft.songs.map((song) =>
-			String(song.songId),
-		);
+		// In Spotify the first recording no longer plays; the rest is as Spotify
+		// has it now.
+		const [gone = "", ...rest] = draft.songs.map((song) => String(song.songId));
 		const fake = installFakeFetch({
-			playlistItems: () =>
-				Response.json({
-					items: [
-						{ item: { ...currentTrack(gone), is_playable: false } },
-						{ item: currentTrack(kept) },
-					],
-					next: null,
-				}),
-			track: (id) => Response.json(currentTrack(id)),
+			track: (id) =>
+				Response.json({ ...currentTrack(id), is_playable: id !== gone }),
 		});
 		const [saved] = await caller.getPlaylists();
 		expect(saved?.spotifyPlaylistId).toBe(EXPORTED_PLAYLIST_ID);
@@ -684,17 +716,11 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 			["Artist B", "Song B", "pick", "fuzzy", "Artist B fits"],
 			["Artist D", "Song D", "replacement", "fuzzy", "Artist D fits"],
 		]);
-		const { trackLookups } = await import("~/lib/track-lookup");
 		const ids = slots.flatMap((song) => song.songId ?? []);
-		const { tracks } = await caller.playlistTracks({
-			playlistId: EXPORTED_PLAYLIST_ID,
-		});
-		const lookups = trackLookups({ ids, seen: new Set(ids), items: tracks });
-		expect(lookups).toEqual([edited]);
-		const { track } = await caller.track({ id: edited });
+		const { tracks } = await caller.tracks({ ids });
 		expect(tracks[gone]).toBeNull();
-		for (const details of [tracks[kept], track])
-			expect(details).toEqual({
+		for (const id of rest)
+			expect(tracks[id]).toEqual({
 				title: "ZZ-CURRENT-TITLE-8T",
 				artists: ["ZZ-CURRENT-ARTIST-8T"],
 				album: {
@@ -704,10 +730,8 @@ test("a saved playlist stores only Spotify ids and opens with Spotify's current 
 				},
 			});
 		const requests = fake.requests.map((request) => new URL(request.url));
-		expect(requests.map((url) => url.pathname)).toEqual([
-			`/v1/playlists/${EXPORTED_PLAYLIST_ID}/items`,
-			`/v1/tracks/${edited}`,
-		]);
+		expect(requests.map((url) => url.pathname)).toEqual(["/v1/tracks"]);
+		expect(requests[0]?.searchParams.get("ids")).toBe(ids.join(","));
 		for (const url of requests)
 			expect(url.searchParams.get("market")).toBe("from_token");
 		expect(await storedSentinels(client)).toEqual([]);
@@ -1044,6 +1068,24 @@ async function durableGenerations() {
 }
 
 test("a finished generation keeps only Spotify ids in its draft and state, and reopens without familiarity", async () => {
+	// The Workflow event log keeps every step's arguments and result after the
+	// run ends, so record them as the runtime would.
+	const steps = {
+		...(await import("~/workflows/checkpointed-generation/steps")),
+	};
+	const eventLog: string[] = [];
+	mock.module("~/workflows/checkpointed-generation/steps", () =>
+		Object.fromEntries(
+			Object.entries(steps).map(([name, step]) => [
+				name,
+				async (...args: unknown[]) => {
+					const result = await (step as (...a: unknown[]) => unknown)(...args);
+					eventLog.push(JSON.stringify({ name, args, result }) ?? "");
+					return result;
+				},
+			]),
+		),
+	);
 	const { checkpointedGenerationWorkflow } = await import(
 		"~/workflows/checkpointed-generation/workflow"
 	);
@@ -1053,7 +1095,7 @@ test("a finished generation keeps only Spotify ids in its draft and state, and r
 	const { TEST_SESSION } = await import("./setup");
 	const user = TEST_SESSION.user.id;
 	const { client, module } = await durableGenerations();
-	installSentinelProviders(openDatabases);
+	const fake = installSentinelProviders(openDatabases);
 	try {
 		const generation = module(checkpointedGenerationWorkflow);
 		const created = await generation.create(user, crypto.randomUUID(), REQUEST);
@@ -1080,7 +1122,17 @@ test("a finished generation keeps only Spotify ids in its draft and state, and r
 		}
 		expect(await generationStateLeaks(client)).toEqual([]);
 		expect(await unreadableAfterRollback(client)).toEqual([]);
+		expect(thirdPartyLeaks(fake)).toEqual([]);
+		expect(eventLog.map((entry) => JSON.parse(entry).name)).toContain(
+			"checkEvidenceStep",
+		);
+		expect(
+			eventLog.flatMap((entry) =>
+				SPOTIFY_SENTINELS.filter((sentinel) => entry.includes(sentinel)),
+			),
+		).toEqual([]);
 	} finally {
+		mock.module("~/workflows/checkpointed-generation/steps", () => steps);
 		client.close();
 	}
 });
@@ -1095,10 +1147,34 @@ test("a generation stopped after resolution keeps only Spotify ids, while its li
 		const generation = module(async () => {});
 		const created = await generation.create(user, crypto.randomUUID(), REQUEST);
 		const id = created.generation?.id ?? "";
-		const intent = await steps.interpretIntentStep(id);
-		const research = await steps.retrieveCandidatesStep(id, intent ?? null);
-		const curated = await steps.curatePicksStep(id, research);
-		await steps.resolveRecordingsStep(id, research, curated);
+		await steps.interpretIntentStep(id);
+		await steps.retrieveCandidatesStep(id);
+		await steps.curatePicksStep(id);
+		await steps.resolveRecordingsStep(id);
+
+		// Each recording streams before resolution's checkpoint completes; until
+		// then its marker is left out rather than guessed from the pick alone.
+		const resolution = `${id}:resolution`;
+		const completed = await client.execute({
+			sql: "SELECT completed_at FROM generation_checkpoint WHERE id = ?",
+			args: [resolution],
+		});
+		await client.execute({
+			sql: "UPDATE generation_checkpoint SET completed_at = NULL WHERE id = ?",
+			args: [resolution],
+		});
+		const streaming = await generation.observe(user, created.playlist.id);
+		const streamed = (streaming?.playlist.songs ?? []).filter(
+			(song) => song.songId,
+		);
+		expect(streamed.length).toBeGreaterThan(0);
+		expect(streamed.map((song) => song.familiarity)).toEqual(
+			streamed.map(() => undefined),
+		);
+		await client.execute({
+			sql: "UPDATE generation_checkpoint SET completed_at = ? WHERE id = ?",
+			args: [completed.rows[0]?.completed_at ?? null, resolution],
+		});
 
 		const running = await generation.observe(user, created.playlist.id);
 		expect(running?.generation?.state).toEqual({
@@ -1216,6 +1292,23 @@ const WITH_SPOTIFY = legacyContents([
 	legacyUnresolved(3),
 ]);
 const WITHOUT_SPOTIFY = legacyContents([legacyUnresolved(1)]);
+
+test("a browser draft saved by an earlier build is written back with only Spotify ids", async () => {
+	const { restoreDraft, serializeDraft } = await import(
+		"~/lib/playlist-generation"
+	);
+	const restored = restoreDraft(JSON.stringify(WITH_SPOTIFY));
+	expect(restored.songs.map((song) => song.songId)).toContain("ZZSPOTIFYID3K");
+
+	const rewritten = JSON.stringify(
+		withoutSlotIds(parsed(serializeDraft(restored))),
+	);
+	expect(
+		[...SPOTIFY_SENTINELS, '"familiarity"', "ZZISRC3K"].filter((sentinel) =>
+			rewritten.includes(sentinel),
+		),
+	).toEqual([]);
+});
 
 /** Each finished or running generation, its draft, and what its checkpoints hold. */
 const RUNS = {

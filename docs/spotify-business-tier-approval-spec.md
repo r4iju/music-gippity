@@ -112,10 +112,11 @@ code shows the app still breaks them in four ways a reviewer can find:
    so that cover art and titles are never stale.
    - 4.1 Opening a saved playlist shows each recording's title, artists, album
      and cover art as Spotify returns them at that moment.
-   - 4.2 An exported playlist of up to 100 songs loads its Spotify details in
-     at most two playlist-items requests. An unexported one never has more
-     than the bound of single-track requests in flight and requests only the
-     rows the listener can see.
+   - 4.2 A playlist requests only the rows the listener can see, at most 50
+     recordings per Get Several Tracks request and at most two requests in
+     flight. Where that endpoint is not offered, each row falls back to Get
+     Track with at most four requests in flight. No new OAuth scope is
+     needed.
    - 4.3 If Spotify is unavailable or the listener's token has lapsed, the
      playlist still opens: each row shows the curator's artist and title and
      its Spotify link, the missing details are marked as unavailable, and the
@@ -250,18 +251,21 @@ code shows the app still breaks them in four ways a reviewer can find:
   Spotify's.
 - **Display lookup.** A playlist read joins persisted slots with Spotify's
   current track details, fetched with the listener's token in the listener's
-  market (`market=from_token`). Spotify removed Get Several Tracks in its
-  February 2026 Web API changes, with no exemption for any tier, so details
-  come from the two reads that remain. An exported playlist reads its own
-  items (Get Playlist Items, 100 per page, Spotify's maximum) and matches
-  them to slots by recording id; a slot the listener took out of the
-  playlist in Spotify falls through to Get Track. Every other slot is
-  fetched with Get Track, one recording per request, only once its row nears
-  the screen, with at most four requests in flight, behind the same
-  rate-limit handling as every Spotify call (Retry-After on 429). A playlist
-  card looks up only the covers it shows, through the same path. Results may
-  live in the client's query cache, keyed by recording id, and a per-request
-  server cache only. No server-side shared cache.
+  market (`market=from_token`). Spotify removed Get Several Tracks for
+  Development Mode in February 2026; its December 2026 changelog restores it
+  for Personal, and the Business reference documents it. Rows that near the
+  screen in the same render share one Get Several Tracks request (at most 50
+  ids, two requests in flight); answers come in the order asked, so a
+  relinked recording maps to its saved id. Where the endpoint answers 403 or
+  404, the server falls back to Get Track, at most four in flight. Get
+  Playlist Items is not used: every playlist the app exports is private, and
+  reading one needs `playlist-read-private`, a scope the app does not ask
+  for. All calls share the rate-limit handling of every Spotify call
+  (Retry-After on 429). A playlist card looks up only the covers it shows,
+  through the same path. Results live in the client's query cache, keyed by
+  recording id. No server-side shared cache, and Spotify's artwork is shown
+  straight from its CDN, never through the Next.js image optimizer, which
+  would keep a copy in its disk cache.
 - **Checkpoints.** Phase outputs keep their shape while a run is active. The
   terminal-state transition replaces Spotify-bearing outputs with their
   persisted form (or deletes them where nothing is needed afterwards) in the
@@ -277,9 +281,19 @@ code shows the app still breaks them in four ways a reviewer can find:
 - **Evals.** The listener snapshot file and its snapshot script go; the eval
   listener reads the known set live through the existing listener interface.
   The judge keeps receiving tracks as the curator named them.
-- **Migration.** A data migration scrubs existing rows as in story 8. Applying
-  it to production is the owner's step under the delivery policy, run before
-  or with the deploy that drops the columns.
+- **Migration.** Expand and contract, so a rollback keeps working. Release 1
+  adds the new song columns and scrubs existing rows as in story 8 into a
+  shape the previous build still reads, before its deploy. The previous
+  build keeps writing until the deploy and while its in-flight generations
+  drain, and a rollback reopens that window, so release 2 runs the scrub
+  again after the drain and only then drops the album columns. Production
+  has no migration ledger, so each file is applied by hand as the owner's
+  step under the delivery policy; the procedure is in the durable
+  generation document.
+- **Workflow payloads.** The Workflow event log keeps every step's arguments
+  and result after a run ends, outside the scrub of finished checkpoints.
+  Steps therefore pass only the generation id and read their inputs from
+  the run's checkpoints.
 - **Order of delivery.** Tests first; then the persistence boundary and
   display lookup; then checkpoints; then evidence; then evals; then copy and
   notes; then the migration and deploy; then the owner's application.

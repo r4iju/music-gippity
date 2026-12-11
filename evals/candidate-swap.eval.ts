@@ -4,6 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import type { CandidatePool } from "~/server/api/candidates";
 import { TEST_SESSION } from "../tests/setup";
 import {
+	curatorPick,
 	matchPicks,
 	type Offer,
 	type PickMatches,
@@ -13,7 +14,7 @@ import {
 } from "./candidate-swap";
 import { liveListener } from "./listener";
 import { clientCredentialsToken } from "./live";
-import { type CaseRecord, withoutSpotifyContent } from "./report";
+import { type CaseRecord, savedRunReplacer } from "./report";
 import { type RunResult, runCase } from "./runner";
 
 const print = (text: string) => process.stdout.write(`${text}\n`);
@@ -74,19 +75,16 @@ test(
 		}[] = [];
 		const errors: string[] = [];
 		const skipped: string[] = [];
+		const replacer = savedRunReplacer();
 		const save = async () => {
 			await writeFile(
 				`${stem}.json`,
-				JSON.stringify(
-					{ sources, records, skipped, errors },
-					withoutSpotifyContent,
-					2,
-				),
+				JSON.stringify({ sources, records, skipped, errors }, replacer, 2),
 			);
 			const lines = [
 				"# Candidate swap",
 				"",
-				"Each case is generated again with the candidates it found replaced by another brief's offer. A final pick counts toward the real pool when its artist (or a credited artist) was in what the real search found, toward the swapped pool when it was in the offer the curator saw instead. Picks that follow the swapped pool show the curator uses candidates; picks that still match the real pool came from its own knowledge of the brief. The saved run is the same count against its own offer, for reference.",
+				"Each case is generated again with the candidates it found replaced by another brief's offer. A final pick counts toward the real pool when the curator's artist was in what the real search found, toward the swapped pool when it was in the offer the curator saw instead. Picks that follow the swapped pool show the curator uses candidates; picks that still match the real pool came from its own knowledge of the brief. The saved run is the same count against its own offer, for reference.",
 				"",
 				"| case | engine | donor | saved run | swapped run |",
 				"|---|---|---|---|---|",
@@ -106,7 +104,7 @@ test(
 					"",
 					...record.result.songs.map(
 						(song) =>
-							`- ${cell(song.artist)} — ${cell(song.title)} (${poolMatch(record.real, record.donor.offer)(song)})`,
+							`- ${cell(song.artist)} — ${cell(song.title)} (${poolMatch(record.real, record.donor.offer)(curatorPick(song))})`,
 					),
 					"",
 				);
@@ -148,14 +146,14 @@ test(
 				);
 				const real = seen.real;
 				if (!real) throw new Error("the candidate search did not run");
-				const matches = matchPicks(result.songs, real, offer);
+				const matches = matchPicks(result.songs.map(curatorPick), real, offer);
 				records.push({
 					source: target.source,
 					caseId: target.caseId,
 					engine: result.engine,
 					donor: { source: donor.source, caseId: donor.caseId, offer },
 					savedMatches: matchPicks(
-						target.result.songs,
+						target.result.songs.map(curatorPick),
 						target.candidates,
 						offer,
 					),

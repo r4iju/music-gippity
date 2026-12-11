@@ -8,11 +8,11 @@ import {
 	addTracksToPlaylist,
 	createSpotifyPlaylist,
 	findSpotifyTrack,
-	getPlaylistTrackDetails,
-	getTrack,
+	getTracks,
 	pauseTrack,
 	playTrack,
 	SpotifyApiError,
+	TRACKS_PER_REQUEST,
 } from "~/server/api/spotify";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { logger } from "~/utils";
@@ -60,7 +60,8 @@ export const playlistRouter = createTRPCRouter({
 				id: z.string().optional(),
 				name: z.string(),
 				description: z.string(),
-				songIds: z.array(z.string()),
+				// Spotify would be left holding an empty playlist.
+				songIds: z.array(z.string()).min(1),
 			}),
 		)
 		.mutation(async ({ input, ctx }) => {
@@ -81,7 +82,12 @@ export const playlistRouter = createTRPCRouter({
 						isExported: true,
 						spotifyPlaylistId: playlist.id,
 					})
-					.where(ctx.op.eq(ctx.schema.playlists.id, input.id));
+					.where(
+						ctx.op.and(
+							ctx.op.eq(ctx.schema.playlists.id, input.id),
+							ctx.op.eq(ctx.schema.playlists.userId, ctx.session.user.id),
+						),
+					);
 			}
 			logger.info("created playlist and added tracks");
 			return playlist;
@@ -139,32 +145,17 @@ export const playlistRouter = createTRPCRouter({
 			return playlists;
 		}),
 
-	/**
-	 * Spotify's current details for the recordings in one of the listener's
-	 * exported playlists, read from its items with the listener's token.
-	 */
-	playlistTracks: protectedProcedure
-		.input(z.object({ playlistId: z.string().min(1) }))
+	/** Spotify's current details for the recordings on screen, with the listener's token. */
+	tracks: protectedProcedure
+		.input(
+			z.object({
+				ids: z.array(z.string().min(1)).min(1).max(TRACKS_PER_REQUEST),
+			}),
+		)
 		.query(async ({ input, ctx }) => {
 			try {
 				return {
-					tracks: await getPlaylistTrackDetails(
-						input.playlistId,
-						ctx.session.user.accessToken,
-					),
-				};
-			} catch (error) {
-				throw lookupFailure(error);
-			}
-		}),
-
-	/** Spotify's current details for one recording, with the listener's token. */
-	track: protectedProcedure
-		.input(z.object({ id: z.string().min(1) }))
-		.query(async ({ input, ctx }) => {
-			try {
-				return {
-					track: await getTrack(input.id, ctx.session.user.accessToken),
+					tracks: await getTracks(input.ids, ctx.session.user.accessToken),
 				};
 			} catch (error) {
 				throw lookupFailure(error);

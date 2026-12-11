@@ -29,12 +29,7 @@ export const GenerationSchema = z.discriminatedUnion("status", [
 ]);
 export type Generation = z.infer<typeof GenerationSchema>;
 
-/**
- * A draft as it is stored, in the database or the browser. Its songs take
- * the persisted song shape, so parsing a draft through it drops every
- * Spotify field and familiarity: a stored draft keeps only the Spotify id of
- * each slot's recording. Rows stored before that still parse.
- */
+/** A draft as stored in the database or browser; its songs keep only Spotify ids. */
 const StoredDraft = z.object({
 	name: z.string(),
 	id: z.string(),

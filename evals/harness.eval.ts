@@ -17,9 +17,9 @@ import {
 	identityLevelEvidence,
 	overlap,
 	renderReport,
+	savedRunReplacer,
 	summaryRow,
 	TABLE_HEADER,
-	withoutSpotifyContent,
 } from "./report";
 import { runCase } from "./runner";
 
@@ -106,11 +106,9 @@ test(
 			records: [],
 		};
 		const stem = path.join(RESULTS_DIR, run.startedAt.replace(/[:.]/g, "-"));
+		const replacer = savedRunReplacer();
 		const save = async () => {
-			await writeFile(
-				`${stem}.json.tmp`,
-				JSON.stringify(run, withoutSpotifyContent, 2),
-			);
+			await writeFile(`${stem}.json.tmp`, JSON.stringify(run, replacer, 2));
 			await rename(`${stem}.json.tmp`, `${stem}.json`);
 			await writeFile(`${stem}.md`, renderReport(run));
 		};

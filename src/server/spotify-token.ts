@@ -1,5 +1,5 @@
-import { env } from "~/env.mjs";
-import { drizzle } from "~/server/drizzle";
+import { getEnv } from "~/env.mjs";
+import { getDrizzle } from "~/server/drizzle";
 import {
 	SpotifyTokenSchema,
 	spotifyTokenFor,
@@ -11,8 +11,8 @@ export async function refreshSpotifyToken(refreshToken: string) {
 		signal: AbortSignal.timeout(10_000),
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
 		body: new URLSearchParams({
-			client_id: env.SPOTIFY_CLIENT_ID,
-			client_secret: env.SPOTIFY_CLIENT_SECRET,
+			client_id: getEnv().SPOTIFY_CLIENT_ID,
+			client_secret: getEnv().SPOTIFY_CLIENT_SECRET,
 			grant_type: "refresh_token",
 			refresh_token: refreshToken,
 		}),
@@ -23,4 +23,4 @@ export async function refreshSpotifyToken(refreshToken: string) {
 }
 
 export const getSpotifyToken = (userId: string, minimumValidityMs = 60_000) =>
-	spotifyTokenFor(drizzle, userId, refreshSpotifyToken, minimumValidityMs);
+	spotifyTokenFor(getDrizzle(), userId, refreshSpotifyToken, minimumValidityMs);

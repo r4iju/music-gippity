@@ -52,14 +52,10 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 	const [displayedPlaylists, setDisplayedPlaylists] =
 		useState(initialPlaylists);
 	const { open } = useSnackbar();
-	// Only the covers of cards near the screen are looked up; an exported
-	// playlist's own items answer for its covers.
+	// Only the covers of cards near the screen are looked up.
 	const { seen, watch } = useSeenOnScreen();
 	const covers = useTrackDetails(
-		displayedPlaylists.map((playlist) => ({
-			playlistId: playlist.isExported ? playlist.spotifyPlaylistId : null,
-			ids: coverIds(playlist.songs),
-		})),
+		displayedPlaylists.flatMap((playlist) => coverIds(playlist.songs)),
 		seen,
 	);
 
@@ -200,6 +196,7 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 																		alt={cover.album}
 																		width={200}
 																		height={200}
+																		unoptimized
 																		className={cn(
 																			"object-cover",
 																			index === 0 && "rounded-tl-[4px]",
@@ -394,13 +391,18 @@ function ActionsDropdown({
 	};
 
 	const handleExport = () => {
+		const songIds = playlist.songs
+			.map((song) => song.songId)
+			.filter((id): id is string => id !== null && !isGone(id));
+		if (songIds.length === 0) {
+			snackbar.open("No songs to export!", "error");
+			return;
+		}
 		exportPlaylist({
 			id: playlist.id,
 			name: playlist.name,
 			description: playlist.description,
-			songIds: playlist.songs
-				.map((song) => song.songId)
-				.filter((id): id is string => id !== null && !isGone(id)),
+			songIds,
 		});
 	};
 

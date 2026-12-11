@@ -77,6 +77,7 @@ export default function AppbarDropdown({ session }: Props) {
 						alt={session?.user.name || "User"}
 						width={40}
 						height={40}
+						unoptimized
 					/>
 				</Button>
 			</DropdownMenuTrigger>

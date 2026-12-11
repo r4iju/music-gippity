@@ -56,6 +56,14 @@ export function pickDonor<R extends { brief: string; candidates?: Offer }>(
 	return best?.run;
 }
 
+/**
+ * A final pick as both report columns score it: by the curator's artist
+ * alone, since a saved run keeps no Spotify credits to match the rerun's.
+ */
+export const curatorPick = ({ artist }: { artist: string }): Pick => ({
+	artist,
+});
+
 /** A final pick, with the artists credited on its recording when it resolved. */
 interface Pick {
 	artist: string;

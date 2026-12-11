@@ -37,6 +37,7 @@ const AlbumPreview = ({
 			className={cn("block", radius)}
 			width={px}
 			height={px}
+			unoptimized
 		/>
 	) : (
 		<div
