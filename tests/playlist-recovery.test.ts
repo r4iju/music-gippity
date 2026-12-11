@@ -3,7 +3,9 @@ import {
 	applyGenerationLine,
 	emptyDraft,
 	readGeneration,
+	recallFamiliarity,
 	restoreDraft,
+	serializeDraft,
 	startGeneration,
 } from "~/lib/playlist-generation";
 import { PlaylistLineSchema } from "~/lib/playlist-stream";
@@ -172,4 +174,64 @@ test("a candidate source from an earlier build does not fail the saved playlist"
 	);
 	expect(draft.songs).toHaveLength(1);
 	expect(draft.songs[0]?.candidate).toBeUndefined();
+});
+
+test("the browser keeps a draft's Spotify ids but none of Spotify's details or familiarity", () => {
+	const draft = applyGenerationLine(
+		startGeneration(emptyDraft(), request, "run"),
+		"run",
+		{
+			...song,
+			albumImage: "https://i.scdn.co/image/ZZCOVER",
+			albumTitle: "ZZ-ALBUM",
+			albumYear: 1987,
+			spotifyRecording: { title: "ZZ-TITLE", artists: ["ZZ-CREDIT"] },
+			resolution: { tier: "fuzzy", drift: false, isrc: "ZZISRC" },
+			familiarity: "known",
+		},
+	);
+	const stored = serializeDraft(draft);
+	for (const detail of [
+		"ZZCOVER",
+		"ZZ-ALBUM",
+		"1987",
+		"ZZ-TITLE",
+		"ZZ-CREDIT",
+		"ZZISRC",
+		"familiarity",
+	])
+		expect(stored).not.toContain(detail);
+	expect(restoreDraft(stored).songs).toMatchObject([
+		{ id: "a", artist: "Artist", title: "Track", songId: "sp-a" },
+	]);
+	expect(draft.songs[0]?.familiarity).toBe("known");
+});
+
+test("the session keeps showing what the listener knows after the generation ends and stores nothing of it", () => {
+	const memory = new Map();
+	const running = applyGenerationLine(
+		applyGenerationLine(startGeneration(emptyDraft(), request, "run"), "run", {
+			kind: "id",
+			id: "playlist",
+		}),
+		"run",
+		{ ...song, familiarity: "known" },
+	);
+	recallFamiliarity(memory, running);
+	// The finished generation reads back without familiarity.
+	const finished = {
+		...running,
+		songs: running.songs.map(({ familiarity: _, ...rest }) => rest),
+	};
+	expect(recallFamiliarity(memory, finished).songs[0]?.familiarity).toBe(
+		"known",
+	);
+	// Another recording in the same slot is not the one the listener knew.
+	const replaced = {
+		...finished,
+		songs: finished.songs.map((slot) => ({ ...slot, songId: "sp-other" })),
+	};
+	expect(
+		recallFamiliarity(memory, replaced).songs[0]?.familiarity,
+	).toBeUndefined();
 });

@@ -10,8 +10,11 @@ import {
 } from "react";
 import {
 	emptyDraft,
+	type FamiliarityMemory,
 	type PlaylistDraft,
+	recallFamiliarity,
 	restoreDraft,
+	serializeDraft,
 } from "~/lib/playlist-generation";
 
 /** Hydrate once after mount; never persist the server's empty default first. */
@@ -19,6 +22,7 @@ export function usePlaylistDraft(
 	userId: string,
 	pendingKey: string | null,
 	draftCacheRef: RefObject<PlaylistDraft | null>,
+	familiarityRef: RefObject<FamiliarityMemory>,
 ) {
 	const storageKey = `playlist:${userId}`;
 	const initialPendingKeyRef = useRef(pendingKey);
@@ -53,8 +57,10 @@ export function usePlaylistDraft(
 	}, [storageKey, draftCacheRef]);
 	const setPlaylist = useCallback(
 		(action: SetStateAction<PlaylistDraft>) => {
-			const next =
-				typeof action === "function" ? action(current.current) : action;
+			const next = recallFamiliarity(
+				familiarityRef.current,
+				typeof action === "function" ? action(current.current) : action,
+			);
 			if (next === current.current) return;
 			setRecoveryWarning(null);
 			current.current = next;
@@ -65,13 +71,13 @@ export function usePlaylistDraft(
 					: next;
 			draftCacheRef.current = cache;
 			try {
-				localStorage.setItem(storageKey, JSON.stringify(cache));
+				localStorage.setItem(storageKey, serializeDraft(cache));
 				setStorageWarning(false);
 			} catch {
 				setStorageWarning(true);
 			}
 		},
-		[storageKey, draftCacheRef],
+		[storageKey, draftCacheRef, familiarityRef],
 	);
 	return {
 		playlist: {

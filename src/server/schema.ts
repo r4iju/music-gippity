@@ -11,7 +11,7 @@ import type { EngineId } from "~/lib/engines";
 import type { PlaylistContents, RunState } from "~/lib/generation-run";
 import type { Intent } from "~/lib/intent";
 import type { PersistedSong } from "~/lib/persisted-song";
-import type { PlaylistDraft } from "~/lib/playlist-generation";
+import type { PersistedDraft } from "~/lib/playlist-generation";
 import { SONG_ORIGINS } from "~/lib/playlist-stream";
 import { PURPOSES } from "~/lib/purpose";
 
@@ -35,7 +35,7 @@ export const playlistGenerations = sqliteTable(
 		userId: text("user_id")
 			.notNull()
 			.references(() => users.id),
-		state: text("state", { mode: "json" }).$type<PlaylistDraft>().notNull(),
+		state: text("state", { mode: "json" }).$type<PersistedDraft>().notNull(),
 		revision: integer("revision").notNull().default(0),
 		workerId: text("worker_id"),
 		dispatchUntil: integer("dispatch_until").notNull().default(0),
