@@ -30,7 +30,7 @@ SET `contents` = json_set(`contents`, '$.songs', (
 			'reason', `song`.`value` -> '$.reason',
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
-		WHERE `field`.`type` <> 'null' OR `field`.`key` = 'songId'
+		WHERE `field`.`type` <> 'null'
 	)) ORDER BY `song`.`key`)
 	FROM json_each(`playlist_draft`.`contents`, '$.songs') AS `song`
 ))
@@ -70,7 +70,7 @@ SET `state` = json_set(`state`, '$.songs', (
 			'reason', `song`.`value` -> '$.reason',
 			'evidence', `song`.`value` -> '$.evidence'
 		)) AS `field`
-		WHERE `field`.`type` <> 'null' OR `field`.`key` = 'songId'
+		WHERE `field`.`type` <> 'null'
 	)) ORDER BY `song`.`key`)
 	FROM json_each(`playlist_generation`.`state`, '$.songs') AS `song`
 ))
