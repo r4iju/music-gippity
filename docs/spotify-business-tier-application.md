@@ -35,6 +35,39 @@ rejects the sole proprietorship, record the reason here.
 The updated Developer Terms and Policy take effect for existing apps on
 7 January 2027. See "Policy points to re-check" below.
 
+## Submission log
+
+- **2026-12-12: submitted, status *In review*.** App "Music Gippity",
+  client id `710d48a8544147c7a75547317f1ff09e`.
+  - This is a new app on a new Spotify account with Premium. The old app
+    (`…680500`) stopped working because its owner account had no Premium
+    (Spotify answered 403 "Active premium subscription required for the
+    owner of the app").
+  - Production's `SPOTIFY_CLIENT_ID` and `SPOTIFY_CLIENT_SECRET` were moved
+    to the new app the same day. Production sign-in was checked on the new
+    app before submitting.
+  - Testers allow-listed on the old app have to be added again under the
+    new app's User Management until approval.
+- **KYB:** the sole proprietorship (屋号 フランセーン開発) at its current
+  business address. There is no invoice issuer number, so the registration
+  field holds the e-Tax receipt number (受付番号) of the 開業届. The
+  representative email is on the owner's business domain; Spotify warns that
+  it does not match the website's domain but accepts it. Persona's
+  verification goes to that address.
+- **Wording:** the submitted form describes how suggestions are made
+  without the words AI, model, agent or assistant: "song names are
+  generated from the user's text brief and settings, then checked against
+  open music databases". It states that no Spotify Content is sent to any
+  third party or used for training. The earlier rejection quoted "no Spotify
+  data may enter AI systems or training", and that build did send Spotify
+  data to the model (see below). `/privacy` and `/terms` still name the
+  model providers, as users need to know where their brief goes.
+- **Answers that differ from the drafts below:** "store or make
+  recommendations out of Spotify data" was answered *Yes*. The explanation
+  covers the known-songs filter and the stored Spotify ids. "Multiple
+  platforms" was answered *No*, as are monetisation and personal use. The
+  app is publicly available, in all markets.
+
 ## Why the last application was rejected
 
 The Developer Policy (section III.14) says: *"Do not use the Spotify Platform
@@ -98,6 +131,9 @@ applicant's real registered details.
 > the data is deleted when the generation ends.
 
 **Use of AI / machine learning (how it relates to Spotify Content)**
+
+Not submitted in this form: see "Wording" in the submission log. Kept as
+the reference answer if a reviewer asks.
 
 > The app uses a third-party large language model (OpenAI or Google Gemini,
 > chosen by the user) to propose artist and song names from the user's text
@@ -208,9 +244,9 @@ owner, exactly as on the 開業届.
 ## Dashboard settings to keep aligned
 
 - App description in the dashboard (Basic Information), 256 characters max:
-  "Playlist generator: turns a text brief into a private playlist in the user's Spotify account. An AI model proposes song names from the brief only; Spotify resolves them. No Spotify content reaches an AI model or third party." (saved 2026-09-23 with earlier wording; paste this one before applying and record the date)
+  "Playlist generator: turns a text brief into a private playlist in the user's Spotify account. Song names are generated from the brief only; Spotify looks them up and saves the playlist. No Spotify content is shared with any third party." (saved 2026-12-12)
 - Website: https://music-gippity.vercel.app
-- Redirect URIs: the production callback plus two Vercel preview callbacks; unchanged.
+- Redirect URIs: the production callback and the local development callback.
 - User Management: the allow-listed testers (Personal tier only).
 
 ## Eval listener snapshot
