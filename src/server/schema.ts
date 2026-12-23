@@ -238,8 +238,8 @@ export const playlists = sqliteTable(
 	(playlist) => [index("playlist_user_id_idx").on(playlist.userId)],
 );
 
-// A saved slot in PersistedSong's shape. The emptied album columns stay in
-// the table, unknown here, until migration 0010 drops them.
+// A saved slot in PersistedSong's shape: title and artist are the curator's
+// (or listener's) words, and songId is the only thing kept from Spotify.
 export const songs = sqliteTable(
 	"song",
 	{
