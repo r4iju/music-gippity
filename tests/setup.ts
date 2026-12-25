@@ -10,6 +10,9 @@ if (!process.env.LIVE_EVAL) {
 	process.env.SKIP_ENV_VALIDATION = "1";
 	process.env.OPENAI_KEY ??= "test-openai-key";
 	process.env.OPENAI_ORGANIZATION_ID ??= "test-openai-org";
+	process.env.NEXTAUTH_SECRET ??= "test-nextauth-secret";
+	process.env.SPOTIFY_CLIENT_ID ??= "test-spotify-id";
+	process.env.SPOTIFY_CLIENT_SECRET ??= "test-spotify-secret";
 	process.env.GEMINI_API_KEY ??= "test-gemini-key";
 	process.env.LASTFM_API_KEY ??= "test-lastfm-key";
 	// Use no MusicBrainz pacing and a
