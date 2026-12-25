@@ -5520,6 +5520,36 @@ describe("POST /api/edge/recommendations", () => {
 		expect(prompt).toContain("Slowdive");
 		expect(prompt).toContain("Oasis");
 	});
+
+	test("answers 400 outside the size limits, without asking an engine", async () => {
+		const fake = installFakeFetch({ gemini: () => geminiStream(RECS_TEXT) });
+		for (const change of [
+			{ mood: "x".repeat(301) },
+			{ selectedArtists: ["x".repeat(301)] },
+			{ expectedCount: 51 },
+		]) {
+			const res = await recommendations(
+				post("/api/edge/recommendations", { ...body, ...change }),
+			);
+			expect(res.status).toBe(400);
+		}
+		expect(fake.requests).toHaveLength(0);
+	});
+
+	test("keeps the latest of a long list of rejected artists", async () => {
+		const fake = installFakeFetch({ gemini: () => geminiStream(RECS_TEXT) });
+		const rejectedArtists = Array.from({ length: 201 }, (_, i) => `Band-${i}.`);
+		await (
+			await recommendations(
+				post("/api/edge/recommendations", { ...body, rejectedArtists }),
+			)
+		).text();
+		const prompt = geminiPrompt(
+			fake.requests.find((r) => r.url.includes("googleapis")),
+		);
+		expect(prompt).not.toContain("Band-0.");
+		expect(prompt).toContain("Band-200.");
+	});
 });
 
 describe("Spotify export", () => {
