@@ -13,10 +13,9 @@ export const api = createTRPCReact<AppRouter>();
 
 type Props = {
 	children: React.ReactNode;
-	headers?: Headers;
 };
 
-export function TRPCReactProvider({ children, headers }: Props) {
+export function TRPCReactProvider({ children }: Props) {
 	const queryClient = new QueryClient();
 
 	// Create two separate clients for api and apiEdge
@@ -32,15 +31,11 @@ export function TRPCReactProvider({ children, headers }: Props) {
 					httpBatchLink({
 						transformer,
 						url: `${getBaseUrl()}/api/trpc`,
-						headers: () => {
-							const heads = new Map(headers);
-							heads.set("x-trpc-source", "react");
-							return Object.fromEntries(heads);
-						},
+						headers: { "x-trpc-source": "react" },
 					}),
 				],
 			}),
-		[headers],
+		[],
 	);
 
 	return (
