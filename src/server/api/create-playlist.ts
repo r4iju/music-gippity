@@ -48,6 +48,7 @@ import { processEngineStream } from "~/server/api/stream-helpers";
 import { repairVocalTracks } from "~/server/api/vocal-repair";
 import { auth } from "~/server/auth";
 import { avoidedArtists } from "~/server/generation/research";
+import { getSpotifyToken } from "~/server/spotify-token";
 import { logger } from "~/utils";
 
 type StreamedSong = {
@@ -135,7 +136,7 @@ export async function createPlaylist(
 		await req.json(),
 		{
 			userId: session.user.id,
-			spotifyToken: session.user.accessToken,
+			spotifyToken: (await getSpotifyToken(session.user.id)).accessToken,
 			signal: req.signal,
 		},
 		listener,

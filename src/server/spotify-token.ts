@@ -1,6 +1,7 @@
 import { getEnv } from "~/env.mjs";
 import { getDrizzle } from "~/server/drizzle";
 import {
+	SpotifySignInError,
 	SpotifyTokenSchema,
 	spotifyTokenFor,
 } from "~/server/spotify-credentials";
@@ -17,8 +18,12 @@ export async function refreshSpotifyToken(refreshToken: string) {
 			refresh_token: refreshToken,
 		}),
 	});
+	if (response.status >= 500 || response.status === 429)
+		throw new Error("Spotify is not answering right now.");
 	if (!response.ok)
-		throw new Error("Spotify authorization expired. Sign in again.");
+		throw new SpotifySignInError(
+			"Spotify authorization expired. Sign in again.",
+		);
 	return SpotifyTokenSchema.parse(await response.json());
 }
 
