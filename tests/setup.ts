@@ -82,6 +82,16 @@ mock.module("~/server/drizzle", () => ({
 	},
 }));
 
+// Signed-in Spotify calls use the session's fake token, which evals replace.
+const spotifyToken = await import("~/server/spotify-token");
+mock.module("~/server/spotify-token", () => ({
+	...spotifyToken,
+	getSpotifyToken: async () => ({
+		accessToken: TEST_SESSION.user.accessToken,
+		expiresAt: Number.POSITIVE_INFINITY,
+	}),
+}));
+
 // Keep test output readable; the routes log every prompt and chunk.
 for (const level of ["log", "debug", "info", "warn", "error"] as const) {
 	console[level] = () => {};

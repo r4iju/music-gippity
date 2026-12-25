@@ -7,6 +7,7 @@ import { UNRESOLVED } from "~/lib/resolution";
 import { suggestReplacement } from "~/server/api/replacement";
 import { findSpotifyTrack } from "~/server/api/spotify";
 import { auth } from "~/server/auth";
+import { getSpotifyToken } from "~/server/spotify-token";
 import { logger } from "~/utils";
 
 export const runtime = "edge" satisfies ServerRuntime;
@@ -40,11 +41,11 @@ async function enrichSongWithSpotify(
 export async function POST(req: Request) {
 	const session = await auth();
 	if (!session) return new Response("Unauthorized", { status: 401 });
-	const spotifyToken = session.user.accessToken;
 
 	try {
 		const body: unknown = await req.json();
 		const data = ReplaceSongSchema.parse(body);
+		const { accessToken } = await getSpotifyToken(session.user.id);
 
 		const suggestion = await suggestReplacement(
 			data.engine,
@@ -63,7 +64,7 @@ export async function POST(req: Request) {
 
 		const finalSong = await enrichSongWithSpotify(
 			suggestion,
-			spotifyToken,
+			accessToken,
 			data.intent,
 		);
 		return Response.json(finalSong);

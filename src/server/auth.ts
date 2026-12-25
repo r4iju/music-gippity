@@ -15,7 +15,6 @@ declare module "next-auth" {
 		user: {
 			id: string;
 			provider: ProviderId;
-			accessToken: string;
 			role: string;
 		} & AdapterUser;
 		error?: string | "RefreshAccessTokenError";
@@ -90,7 +89,6 @@ const createAuthConfig = (): NextAuthConfig => ({
 			session.user = {
 				...session.user,
 				id: token.sub as string,
-				accessToken: token.accessToken as string,
 				role: token.role as string,
 			};
 			session.error = token.error as string | undefined;
@@ -114,7 +112,6 @@ const createAuthConfig = (): NextAuthConfig => ({
 			userinfo: "https://api.spotify.com/v1/me",
 		}),
 	],
-	debug: true,
 });
 
 export const {

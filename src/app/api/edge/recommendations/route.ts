@@ -16,13 +16,18 @@ import { logger } from "~/utils";
 
 export const runtime = "edge" satisfies ServerRuntime;
 
+// Everything here is interpolated into a prompt, hence the size bounds. The
+// browser keeps rejected artists between visits, so a long list is cut to its
+// latest entries rather than refused.
+const Label = z.string().max(300);
+const LabelList = z.array(Label).transform((labels) => labels.slice(-200));
 const RecommendationSchema = z.object({
 	engine: z.enum(ENGINE_IDS),
-	mood: z.string(),
-	genres: z.array(z.string()),
-	selectedArtists: z.array(z.string()),
-	rejectedArtists: z.array(z.string()),
-	expectedCount: z.number(),
+	mood: Label,
+	genres: LabelList,
+	selectedArtists: LabelList,
+	rejectedArtists: LabelList,
+	expectedCount: z.number().int().min(0).max(50),
 	creativity: z.enum(CREATIVITY_LEVELS).default(DEFAULT_CREATIVITY),
 });
 
@@ -60,9 +65,12 @@ export async function POST(req: Request) {
 	const session = await auth();
 	if (!session) return new Response("Unauthorized", { status: 401 });
 
+	const parsed = RecommendationSchema.safeParse(
+		await req.json().catch(() => null),
+	);
+	if (!parsed.success) return new Response("Invalid request", { status: 400 });
+
 	try {
-		const body: unknown = await req.json();
-		const validated = RecommendationSchema.parse(body);
 		const {
 			engine,
 			mood,
@@ -71,7 +79,7 @@ export async function POST(req: Request) {
 			rejectedArtists,
 			expectedCount,
 			creativity,
-		} = validated;
+		} = parsed.data;
 		const prompt = createRecommendationPrompt({
 			mood,
 			genres,
@@ -79,8 +87,6 @@ export async function POST(req: Request) {
 			selectedArtists,
 			rejectedArtists,
 		});
-		logger.info("Recommendation prompt:", prompt);
-
 		logger.info(`Using ${engine} engine.`);
 		const result = await runEngine(engine, {
 			system: curatorSystemPrompt,
@@ -89,8 +95,8 @@ export async function POST(req: Request) {
 		});
 
 		if (result instanceof Response) {
-			logger.error("Engine returned an error response:", result);
-			return result;
+			logger.error(`Engine answered with HTTP ${result.status}`);
+			return new Response("Could not get recommendations", { status: 502 });
 		}
 
 		const textEncoder = new TextEncoder();
@@ -118,13 +124,7 @@ export async function POST(req: Request) {
 			headers: { "Content-Type": "text/event-stream; charset=utf-8" },
 		});
 	} catch (error: unknown) {
-		if (error instanceof Error) {
-			logger.error("Error in /api/recommendations:", error);
-			return new Response(`Error processing request: ${error.message}`, {
-				status: 500,
-			});
-		}
-		logger.error("Unknown error in /api/recommendations");
-		return new Response(`Error processing request`, { status: 500 });
+		logger.error("Error in /api/recommendations:", error as Error);
+		return new Response("Could not get recommendations", { status: 500 });
 	}
 }

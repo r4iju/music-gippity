@@ -10,6 +10,9 @@ export const SpotifyTokenSchema = z.object({
 });
 type Token = z.infer<typeof SpotifyTokenSchema>;
 
+/** The listener has to sign in to Spotify again; retrying cannot help. */
+export class SpotifySignInError extends Error {}
+
 /** DB-backed credential source shared by HTTP sessions and detached workers. */
 export async function spotifyTokenFor(
 	db: LibSQLDatabase<typeof schema>,
@@ -29,7 +32,9 @@ export async function spotifyTokenFor(
 			.from(table)
 			.where(and(eq(table.userId, userId), eq(table.provider, "spotify")));
 		if (!row)
-			throw new Error("Reconnect your Spotify account to generate playlists.");
+			throw new SpotifySignInError(
+				"Reconnect your Spotify account to generate playlists.",
+			);
 		if (
 			row.access &&
 			row.expires &&
@@ -37,7 +42,9 @@ export async function spotifyTokenFor(
 		)
 			return { accessToken: row.access, expiresAt: row.expires * 1000 };
 		if (!row.refresh)
-			throw new Error("Reconnect your Spotify account to generate playlists.");
+			throw new SpotifySignInError(
+				"Reconnect your Spotify account to generate playlists.",
+			);
 		const lease = Date.now() + 15_000;
 		const locked = await db
 			.update(table)

@@ -15,11 +15,15 @@ import {
 	TRACKS_PER_REQUEST,
 } from "~/server/api/spotify";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { SpotifySignInError } from "~/server/spotify-credentials";
+import { getSpotifyToken } from "~/server/spotify-token";
 import { logger } from "~/utils";
 
 // A lapsed sign-in is fixed by signing in again; anything else by retrying.
 function lookupFailure(error: unknown) {
-	const lapsed = error instanceof SpotifyApiError && error.status === 401;
+	const lapsed =
+		error instanceof SpotifySignInError ||
+		(error instanceof SpotifyApiError && error.status === 401);
 	return new TRPCError({
 		code: lapsed ? "UNAUTHORIZED" : "SERVICE_UNAVAILABLE",
 		message: lapsed
@@ -29,8 +33,18 @@ function lookupFailure(error: unknown) {
 	});
 }
 
+/** A signed-in listener's procedure that calls Spotify on their behalf. */
+const spotifyProcedure = protectedProcedure.use(async ({ ctx, next }) => {
+	const { accessToken } = await getSpotifyToken(ctx.session.user.id).catch(
+		(error: unknown) => {
+			throw lookupFailure(error);
+		},
+	);
+	return next({ ctx: { spotifyToken: accessToken } });
+});
+
 export const playlistRouter = createTRPCRouter({
-	findSpotifySong: protectedProcedure
+	findSpotifySong: spotifyProcedure
 		.input(
 			z.object({
 				id: z.string(),
@@ -42,7 +56,7 @@ export const playlistRouter = createTRPCRouter({
 		.mutation(async ({ input, ctx }) => {
 			const spotifyTrack = await findSpotifyTrack({
 				song: input,
-				token: ctx.session.user.accessToken,
+				token: ctx.spotifyToken,
 			});
 			logger.info(
 				"found spotify track for: ",
@@ -54,7 +68,7 @@ export const playlistRouter = createTRPCRouter({
 			return spotifyTrack;
 		}),
 
-	exportPlaylist: protectedProcedure
+	exportPlaylist: spotifyProcedure
 		.input(
 			z.object({
 				id: z.string().optional(),
@@ -68,12 +82,12 @@ export const playlistRouter = createTRPCRouter({
 			const playlist = await createSpotifyPlaylist({
 				name: input.name,
 				description: input.description,
-				token: ctx.session.user.accessToken,
+				token: ctx.spotifyToken,
 			});
 			await addTracksToPlaylist({
 				playlistId: playlist.id,
 				trackIds: input.songIds,
-				token: ctx.session.user.accessToken,
+				token: ctx.spotifyToken,
 			});
 			if (input.id) {
 				await ctx.drizzle
@@ -146,7 +160,7 @@ export const playlistRouter = createTRPCRouter({
 		}),
 
 	/** Spotify's current details for the recordings on screen, with the listener's token. */
-	tracks: protectedProcedure
+	tracks: spotifyProcedure
 		.input(
 			z.object({
 				ids: z.array(z.string().min(1)).min(1).max(TRACKS_PER_REQUEST),
@@ -155,7 +169,7 @@ export const playlistRouter = createTRPCRouter({
 		.query(async ({ input, ctx }) => {
 			try {
 				return {
-					tracks: await getTracks(input.ids, ctx.session.user.accessToken),
+					tracks: await getTracks(input.ids, ctx.spotifyToken),
 				};
 			} catch (error) {
 				throw lookupFailure(error);
@@ -165,13 +179,23 @@ export const playlistRouter = createTRPCRouter({
 	deletePlaylist: protectedProcedure
 		.input(z.object({ id: z.string() }))
 		.mutation(async ({ input, ctx }) => {
+			const { playlists, songs } = ctx.schema;
+			const owned = ctx.op.and(
+				ctx.op.eq(playlists.id, input.id),
+				ctx.op.eq(playlists.userId, ctx.session.user.id),
+			);
 			await ctx.drizzle
-				.delete(ctx.schema.songs)
-				.where(ctx.op.eq(ctx.schema.songs.playlistId, input.id));
-			// delete playlist
-			await ctx.drizzle
-				.delete(ctx.schema.playlists)
-				.where(ctx.op.eq(ctx.schema.playlists.id, input.id));
+				.delete(songs)
+				.where(
+					ctx.op.inArray(
+						songs.playlistId,
+						ctx.drizzle
+							.select({ id: playlists.id })
+							.from(playlists)
+							.where(owned),
+					),
+				);
+			await ctx.drizzle.delete(playlists).where(owned);
 			return { success: true };
 		}),
 
@@ -240,19 +264,19 @@ export const playlistRouter = createTRPCRouter({
 			return { success: true };
 		}),
 
-	playTrack: protectedProcedure
+	playTrack: spotifyProcedure
 		.input(z.object({ trackIds: z.array(z.string()) }))
 		.mutation(async ({ input, ctx }) => {
 			await playTrack({
 				trackIds: input.trackIds,
-				token: ctx.session.user.accessToken,
+				token: ctx.spotifyToken,
 			});
 			return { success: true };
 		}),
 
-	pauseTrack: protectedProcedure.mutation(async ({ ctx }) => {
+	pauseTrack: spotifyProcedure.mutation(async ({ ctx }) => {
 		await pauseTrack({
-			token: ctx.session.user.accessToken,
+			token: ctx.spotifyToken,
 		});
 		return { success: true };
 	}),
