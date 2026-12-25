@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import "~/styles/global.css";
 import { Inter } from "next/font/google";
-import { headers } from "next/headers";
 import { SessionProvider } from "next-auth/react";
 import SnackbarProvider from "~/components/snackbar/SnackbarProvider";
 import { ThemeProvider } from "~/components/theme-provider";
@@ -31,7 +30,7 @@ export default async function RootLayout({ children }: AppProps) {
 	return (
 		<html lang="en" suppressHydrationWarning>
 			<body className={`font-sans ${inter.variable}`}>
-				<TRPCReactProvider headers={await headers()}>
+				<TRPCReactProvider>
 					<SessionProvider>
 						<SnackbarProvider>
 							<TooltipProvider>
