@@ -58,8 +58,14 @@ export interface FakeProviders {
 	lrclib: (pick: AskedPick) => Response | Promise<Response>;
 	/** A Deezer plain-text search, read like a plain-text Spotify query. */
 	deezer: (pick: AskedPick) => Response | Promise<Response>;
-	lastfm: (params: URLSearchParams) => Response | Promise<Response>;
-	listenbrainz: (mbids: string[]) => Response | Promise<Response>;
+	listenbrainz: (asked: ListenBrainzRequest) => Response | Promise<Response>;
+}
+
+/** A ListenBrainz call: the endpoint, and the tag or MBIDs it is about. */
+export interface ListenBrainzRequest {
+	path: string;
+	tag: string | null;
+	mbids: string[];
 }
 
 /** The artist and title an open database was asked about. */
@@ -225,72 +231,80 @@ export function deezerTrack(
 	return deezerTracks([{ ...pick, ...options }]);
 }
 
-/** A Last.fm track.getInfo answer; Last.fm sends counts as strings. */
-export function lastfmTrack({
-	tags = [],
-	listeners,
-}: {
-	tags?: string[];
-	listeners?: number;
-}) {
-	return json({
-		track: {
-			...(listeners === undefined ? {} : { listeners: `${listeners}` }),
-			toptags: { tag: tags.map((name) => ({ name })) },
-		},
-	});
-}
+/** The id the fake ListenBrainz gives a chart's track. */
+export const chartMbid = (artist: string, title: string) =>
+	`chart/${artist}/${title}`;
 
 /**
- * A Last.fm API answering by method: listeners by artist for track.getInfo
- * and artist.getTopTracks, and chart tracks by tag. Anything it does not
- * know is "not found".
+ * A ListenBrainz API: tracks by the tag they carry, most voted for first,
+ * tags by recording, and listeners by recording or artist. Anything it does
+ * not know is left out of the answer.
  */
-export function lastfmApi({
-	listeners = {},
+export function listenbrainzApi({
 	charts = {},
+	recordings = () => undefined,
+	artists = () => undefined,
+	tags = () => [],
 }: {
-	listeners?: Record<string, number>;
-	charts?: Record<string, [string, string][]>;
+	charts?: Record<string, [artist: string, title: string][]>;
+	recordings?: (mbid: string) => number | undefined;
+	artists?: (mbid: string) => number | undefined;
+	tags?: (mbid: string) => string[];
 }) {
-	const notFound = () => json({ error: 6, message: "Not found" });
-	return (params: URLSearchParams): Response => {
-		const artist = params.get("artist") ?? "";
-		const count = listeners[artist];
-		switch (params.get("method")) {
-			case "track.getinfo":
-				return count === undefined
-					? notFound()
-					: json({ track: { listeners: `${count}` } });
-			case "artist.gettoptracks":
-				return count === undefined
-					? notFound()
-					: json({ toptracks: { track: [{ listeners: `${count}` }] } });
-			case "tag.gettoptracks": {
-				const limit = Number(params.get("limit") ?? "50");
-				const tracks = charts[params.get("tag") ?? ""] ?? [];
-				return json({
-					tracks: {
-						track: tracks
-							.slice(0, limit)
-							.map(([name, title]) => ({ name: title, artist: { name } })),
-					},
-				});
+	const votes = (names: string[]) =>
+		names.map((tag, i) => ({ tag, count: names.length - i }));
+	return ({ path, tag, mbids }: ListenBrainzRequest): Response => {
+		switch (path) {
+			case "/lb-radio/tags": {
+				const tracks = charts[tag ?? ""] ?? [];
+				return json(
+					tracks.map(([artist, title], i) => ({
+						recording_mbid: chartMbid(artist, title),
+						tag_count: tracks.length - i,
+						percent: 1,
+						source: "recording",
+					})),
+				);
 			}
+			case "/popularity/recording":
+				return json(
+					mbids.map((mbid) => ({
+						recording_mbid: mbid,
+						total_user_count: recordings(mbid) ?? null,
+					})),
+				);
+			case "/popularity/artist":
+				return json(
+					mbids.map((mbid) => ({
+						artist_mbid: mbid,
+						total_user_count: artists(mbid) ?? null,
+					})),
+				);
+			case "/metadata/recording/":
+				return json(
+					Object.fromEntries(
+						mbids.map((mbid) => {
+							const [, artist = "", title = ""] = mbid.split("/");
+							return [
+								mbid,
+								{
+									recording: { name: title },
+									artist: {
+										name: artist,
+										artists: [
+											{ artist_mbid: `artist/${artist}`, name: artist },
+										],
+									},
+									tag: { artist: [], recording: votes(tags(mbid)) },
+								},
+							];
+						}),
+					),
+				);
 			default:
 				return notFound();
 		}
 	};
-}
-
-export function listenbrainzPopularity(mbid: string, listeners: number) {
-	return json([
-		{
-			recording_mbid: mbid,
-			total_listen_count: listeners * 10,
-			total_user_count: listeners,
-		},
-	]);
 }
 
 const encoder = new TextEncoder();
@@ -544,7 +558,6 @@ export function installFakeFetch(
 				json(entity === "artist" ? { artists: [] } : { releases: [] })),
 		lrclib: overrides.lrclib ?? notFound,
 		deezer: overrides.deezer ?? notFound,
-		lastfm: overrides.lastfm ?? notFound,
 		listenbrainz: overrides.listenbrainz ?? notFound,
 	};
 
@@ -673,9 +686,12 @@ export function installFakeFetch(
 			if (pathname.startsWith("/track/"))
 				return track ? json(track) : notFound();
 		}
-		if (host === "ws.audioscrobbler.com") return fake.lastfm(searchParams);
 		if (host === "api.listenbrainz.org")
-			return fake.listenbrainz((body.recording_mbids as string[]) ?? []);
+			return fake.listenbrainz({
+				path: pathname.slice("/1".length),
+				tag: searchParams.get("tag"),
+				mbids: (body.recording_mbids ?? body.artist_mbids ?? []) as string[],
+			});
 		throw new Error(`Unexpected fetch in test: ${url}`);
 	};
 	// Like real fetch, an aborted call rejects with the signal's reason.

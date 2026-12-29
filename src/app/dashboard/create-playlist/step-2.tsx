@@ -15,7 +15,7 @@ import { usePromptBuilder } from "../../../contexts/prompt-builder-provider";
 import { useOnboarding } from "../../../contexts/step-provider";
 
 // Broad starting points; the custom field covers the long tail, where the
-// candidate sources (Last.fm charts, MusicBrainz tags) are most specific.
+// candidate sources (ListenBrainz and MusicBrainz tags) are most specific.
 const presetGenres = [
 	"Pop",
 	"Rock",

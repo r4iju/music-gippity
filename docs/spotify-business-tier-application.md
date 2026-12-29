@@ -139,7 +139,7 @@ the reference answer if a reviewer asks.
 > chosen by the user) to propose artist and song names from the user's text
 > brief. The model receives only the user's brief, the chosen settings, its
 > own earlier suggestions, and facts from open music databases (MusicBrainz,
-> Last.fm, Deezer, lrclib, ListenBrainz) about those suggestions.
+> ListenBrainz, Deezer, lrclib) about those suggestions.
 >
 > No Spotify Content is ever sent to a model: not catalogue metadata, not
 > search results, not track ids or ISRCs, not artwork, not playlists, and not
@@ -161,8 +161,8 @@ the reference answer if a reviewer asks.
 
 **Third parties**
 
-> The app asks open music databases (MusicBrainz, Last.fm, Deezer, lrclib,
-> ListenBrainz) for facts such as release year and whether a recording is
+> The app asks open music databases (MusicBrainz, ListenBrainz, Deezer,
+> lrclib) for facts such as release year and whether a recording is
 > instrumental. They are asked only about the AI's own suggestions (the
 > artist and song names it proposed), never about anything Spotify returned:
 > no Spotify ids, ISRCs, titles, album names or durations are sent to them.

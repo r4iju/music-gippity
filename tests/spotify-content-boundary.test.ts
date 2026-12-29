@@ -24,8 +24,7 @@ import {
 	type FakeProviders,
 	geminiStream,
 	installFakeFetch,
-	lastfmApi,
-	listenbrainzPopularity,
+	listenbrainzApi,
 	lrclibRecord,
 	musicbrainzArtists,
 	musicbrainzRecording,
@@ -215,7 +214,11 @@ const openDatabases: Partial<FakeProviders> = {
 			mbid: `mb-${pick.artist}`,
 			isrcs: [catalogueIsrc(pick.artist)],
 		}),
-	listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 4200),
+	listenbrainz: listenbrainzApi({
+		charts: { synthwave: [["Artist B", "Song B"]] },
+		recordings: () => 4200,
+		artists: () => 4200,
+	}),
 	// A two-word title reads as part of the artist; the ISRC still matches.
 	deezer: (pick) => {
 		const artist = /^Artist [A-Z]/.exec(pick.artist)?.[0] ?? "";
@@ -255,7 +258,9 @@ function installSentinelProviders(overrides: Partial<FakeProviders> = {}) {
 			),
 		musicbrainzSearch: () =>
 			musicbrainzArtists([{ id: "mb-artist-a", name: "Artist A" }]),
-		lastfm: lastfmApi({ charts: { synthwave: [["Artist B", "Song B"]] } }),
+		listenbrainz: listenbrainzApi({
+			charts: { synthwave: [["Artist B", "Song B"]] },
+		}),
 		gemini: (prompt) => geminiStream(engine(prompt)),
 		openai: (prompt) => openaiStream(engine(prompt)),
 		spotify: (query) =>
@@ -467,6 +472,20 @@ test("nothing read from Spotify reaches a third-party host, while evidence is ma
 			expect(asked).toEqual(["artist_name", "track_name"]);
 		if (url.hostname === "api.deezer.com" && url.pathname === "/search")
 			expect(asked).toEqual(["limit", "q"]);
+		// ListenBrainz is asked by the brief's genre or by ids the open
+		// databases gave, never by a name.
+		if (url.hostname === "api.listenbrainz.org") {
+			const { recording_mbids, artist_mbids, ...rest } = call.body ?? {};
+			expect(["synthwave", "electronic", null]).toContain(
+				url.searchParams.get("tag"),
+			);
+			for (const mbid of [recording_mbids ?? [], artist_mbids ?? []].flat())
+				expect(mbid).toMatch(/^(mb-|chart\/)/);
+			expect(["artist", "tag", undefined]).toContain(
+				rest.inc as string | undefined,
+			);
+			expect(Object.keys(rest).filter((key) => key !== "inc")).toEqual([]);
+		}
 	}
 
 	// Every source was asked, follow-ups included, and the answers were still
@@ -479,15 +498,17 @@ test("nothing read from Spotify reaches a third-party host, while evidence is ma
 		"api.listenbrainz.org",
 		"api.deezer.com",
 		"lrclib.net",
-		"ws.audioscrobbler.com",
 	])
 		expect(hosts).toContain(host);
 	const evidence = lines.filter((l) => l.kind === "evidence");
 	expect(evidence.length).toBeGreaterThan(0);
 	for (const line of evidence)
 		expect(line.evidence).toMatchObject({
-			matchedBy: { musicbrainz: "isrc", deezer: "isrc" },
-			listeners: { value: 4200, source: "listenbrainz" },
+			matchedBy: {
+				musicbrainz: "isrc",
+				deezer: "isrc",
+				listenbrainz: "isrc",
+			},
 		});
 });
 

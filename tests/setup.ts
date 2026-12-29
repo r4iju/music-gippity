@@ -3,8 +3,7 @@ import type { EngineId } from "~/lib/engines";
 
 Object.assign(process.env, { NODE_ENV: "test" });
 // Evals preload this file too but run on a real env file, so they keep its
-// validation, whose defaults set the real evidence pacing, and leave an
-// absent Last.fm key off.
+// validation, whose defaults set the real evidence pacing.
 if (!process.env.LIVE_EVAL) {
 	// Tests run without a real .env.
 	process.env.SKIP_ENV_VALIDATION = "1";
@@ -14,7 +13,6 @@ if (!process.env.LIVE_EVAL) {
 	process.env.SPOTIFY_CLIENT_ID ??= "test-spotify-id";
 	process.env.SPOTIFY_CLIENT_SECRET ??= "test-spotify-secret";
 	process.env.GEMINI_API_KEY ??= "test-gemini-key";
-	process.env.LASTFM_API_KEY ??= "test-lastfm-key";
 	// Use no MusicBrainz pacing and a
 	// deadline short enough for a test to overrun on purpose.
 	process.env.MUSICBRAINZ_INTERVAL_MS = "0";

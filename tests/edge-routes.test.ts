@@ -6,7 +6,11 @@ import {
 	CandidatesEventSchema,
 	PlaylistLineSchema,
 } from "~/lib/playlist-stream";
-import { MAINSTREAM_LISTENERS, popularityBudget } from "~/lib/popularity";
+import {
+	MAINSTREAM_ARTIST_LISTENERS,
+	MAINSTREAM_LISTENERS,
+	popularityBudget,
+} from "~/lib/popularity";
 import { PURPOSE, PURPOSES, type Purpose } from "~/lib/purpose";
 import { SPOTIFY_SCOPES } from "~/lib/spotify-scopes";
 import type { CandidatePool } from "~/server/api/candidates";
@@ -21,15 +25,14 @@ import { readPlaylistLine, runCase } from "../evals/runner";
 import {
 	type AskedPick,
 	artistOf,
+	chartMbid,
 	deezerTrack,
 	EMPTY_SCENE,
 	GEMINI_USAGE,
 	geminiStream,
 	hangs,
 	installFakeFetch,
-	lastfmApi,
-	lastfmTrack,
-	listenbrainzPopularity,
+	listenbrainzApi,
 	lrclibRecord,
 	musicbrainzArtists,
 	musicbrainzRecording,
@@ -1193,7 +1196,7 @@ describe("playlist generation core", () => {
 			});
 		});
 
-		test("a style exclusion replaces a recording Last.fm tags with the excluded style", async () => {
+		test("a style exclusion replaces a recording ListenBrainz tags with the excluded style", async () => {
 			installFakeFetch({
 				gemini: () => geminiStream(THREE),
 				intent: () =>
@@ -1202,13 +1205,12 @@ describe("playlist generation core", () => {
 							exclusions: [{ kind: "style", value: "trap", quote: "no trap" }],
 						}),
 					),
-				lastfm: (params) =>
-					lastfmTrack({
-						tags:
-							params.get("track") === "Sunset"
-								? ["synthwave", "trap"]
-								: ["synthwave"],
-					}),
+				musicbrainz: (pick) =>
+					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
+				listenbrainz: listenbrainzApi({
+					tags: (mbid) =>
+						mbid === "mb-Sunset" ? ["synthwave", "trap"] : ["synthwave"],
+				}),
 			});
 			const lines = await readNdjson(
 				await createPlaylist(
@@ -1224,7 +1226,7 @@ describe("playlist generation core", () => {
 			]);
 			expect(lines.find((l) => l.kind === "repair")).toMatchObject({
 				rule: "exclusion",
-				source: "lastfm",
+				source: "listenbrainz",
 				detail: 'tagged trap, excluded by "no trap"',
 				outcome: "replaced",
 			});
@@ -1347,7 +1349,7 @@ describe("playlist generation core", () => {
 						musicbrainz: "error",
 						lrclib: "timeout",
 						deezer: "ok",
-						lastfm: "unknown",
+						lastfm: "off",
 						listenbrainz: "unknown",
 					},
 				});
@@ -1436,15 +1438,17 @@ describe("playlist generation core", () => {
 						firstReleaseDate: "2011-03-01",
 						country: "FR",
 					}),
-				listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 4200),
-				lastfm: () =>
-					lastfmTrack({ tags: ["synthwave", "electronic"], listeners: 90000 }),
+				listenbrainz: listenbrainzApi({
+					recordings: () => 4200,
+					tags: () => ["synthwave", "electronic"],
+				}),
 				deezer: (pick) =>
 					deezerTrack(pick, {
 						isrc: NO_ISRC,
 						bpm: 96,
 						gain: -8.1,
 						titleVersion: "(Original Mix)",
+						rank: 640000,
 					}),
 			});
 			const result = await runCase(
@@ -1467,20 +1471,19 @@ describe("playlist generation core", () => {
 				tempo: { value: 96, source: "deezer" },
 				gain: { value: -8.1, source: "deezer" },
 				version: { value: "(Original Mix)", source: "deezer" },
-				tags: { value: ["synthwave", "electronic"], source: "lastfm" },
-				listeners: { value: 90000, source: "lastfm" },
+				tags: { value: ["synthwave", "electronic"], source: "listenbrainz" },
+				listeners: { value: 640000, source: "deezer" },
 				sources: {
 					musicbrainz: "ok",
 					lrclib: "ok",
 					deezer: "ok",
-					lastfm: "ok",
+					lastfm: "off",
 					listenbrainz: "ok",
 				},
 				matchedBy: {
 					musicbrainz: "metadata",
 					lrclib: "metadata",
 					deezer: "metadata",
-					lastfm: "metadata",
 					listenbrainz: "metadata",
 				},
 			});
@@ -1506,97 +1509,49 @@ describe("playlist generation core", () => {
 			trackCriteria: [],
 			playlistCriteria: [],
 		};
-		const {
-			lastfm: LASTFM,
-			listenbrainz: LISTENBRAINZ,
-			deezer: DEEZER,
-		} = MAINSTREAM_LISTENERS;
-		/** Nightcall at the Last.fm threshold, Sunset just under it. */
-		const lastfmCounts = (params: URLSearchParams) =>
-			lastfmTrack({
-				tags: ["synthwave"],
-				listeners: params.get("track") === "Nightcall" ? LASTFM : LASTFM - 1,
-			});
+		const { listenbrainz: LISTENBRAINZ, deezer: DEEZER } = MAINSTREAM_LISTENERS;
+		const musicbrainz = (pick: AskedPick) =>
+			musicbrainzRecording(pick, { mbid: `mb-${pick.title}` });
+		/** Nightcall at the ListenBrainz threshold, Sunset just under it. */
+		const counted = listenbrainzApi({
+			recordings: (mbid) =>
+				mbid === "mb-Nightcall" ? LISTENBRAINZ : LISTENBRAINZ - 1,
+			tags: () => ["synthwave"],
+		});
 
-		test("Last.fm counts listeners when ListenBrainz has none, with its source", async () => {
+		test("ListenBrainz tags a recording, and counts listeners when Deezer does not have it", async () => {
 			installFakeFetch({
 				openai: () => openaiStream(TWO),
-				musicbrainz: (pick) =>
-					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
-				listenbrainz: () => Response.json([]),
-				lastfm: lastfmCounts,
+				musicbrainz,
+				listenbrainz: counted,
 			});
 			const result = await runCase(CASE, "chatgpt");
 			expect(result.songs.map((s) => s.evidence?.listeners)).toEqual([
-				{ value: LASTFM, source: "lastfm" },
-				{ value: LASTFM - 1, source: "lastfm" },
+				{ value: LISTENBRAINZ, source: "listenbrainz" },
+				{ value: LISTENBRAINZ - 1, source: "listenbrainz" },
 			]);
 			expect(result.songs[0]?.evidence?.tags).toEqual({
 				value: ["synthwave"],
-				source: "lastfm",
+				source: "listenbrainz",
 			});
 			expect(result.popularity).toEqual({
 				recordings: 2,
-				median: { lastfm: LASTFM - 0.5, listenbrainz: null, deezer: null },
-				counted: { lastfm: 2, listenbrainz: 0, deezer: 0 },
+				median: {
+					lastfm: null,
+					listenbrainz: LISTENBRAINZ - 0.5,
+					deezer: null,
+				},
+				counted: { lastfm: 0, listenbrainz: 2, deezer: 0 },
 				mainstream: 1,
 				unknown: 0,
 			});
 		});
 
-		test("Last.fm counts listeners when MusicBrainz has no record", async () => {
+		test("Deezer's rank counts listeners ahead of ListenBrainz, judged by its own threshold", async () => {
 			const fake = installFakeFetch({
 				openai: () => openaiStream(TWO),
-				lastfm: lastfmCounts,
-			});
-			const result = await runCase(CASE, "chatgpt");
-			expect(providerCalls(fake, "api.listenbrainz.org")).toHaveLength(0);
-			expect(result.songs.map((s) => s.evidence?.listeners?.source)).toEqual([
-				"lastfm",
-				"lastfm",
-			]);
-		});
-
-		test("a Last.fm count wins over ListenBrainz's", async () => {
-			installFakeFetch({
-				openai: () => openaiStream(TWO),
-				musicbrainz: (pick) =>
-					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
-				listenbrainz: (mbids) =>
-					listenbrainzPopularity(mbids[0] ?? "", LISTENBRAINZ),
-				lastfm: lastfmCounts,
-			});
-			const result = await runCase(CASE, "chatgpt");
-			expect(result.songs.map((s) => s.evidence?.listeners)).toEqual([
-				{ value: LASTFM, source: "lastfm" },
-				{ value: LASTFM - 1, source: "lastfm" },
-			]);
-			expect(result.popularity?.mainstream).toBe(1);
-		});
-
-		test("ListenBrainz counts listeners when Last.fm has no record, judged by its own threshold", async () => {
-			installFakeFetch({
-				openai: () => openaiStream(TWO),
-				musicbrainz: (pick) =>
-					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
-				listenbrainz: (mbids) =>
-					listenbrainzPopularity(mbids[0] ?? "", LISTENBRAINZ),
-				lastfm: () => Response.json({ error: 6, message: "Track not found" }),
-			});
-			const result = await runCase(CASE, "chatgpt");
-			expect(result.songs.map((s) => s.evidence?.listeners)).toEqual([
-				{ value: LISTENBRAINZ, source: "listenbrainz" },
-				{ value: LISTENBRAINZ, source: "listenbrainz" },
-			]);
-			expect(result.popularity?.mainstream).toBe(2);
-		});
-
-		test("Deezer's rank counts listeners when neither Last.fm nor ListenBrainz does, judged by its own threshold", async () => {
-			const fake = installFakeFetch({
-				openai: () => openaiStream(TWO),
-				musicbrainz: (pick) =>
-					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
-				listenbrainz: () => Response.json([]),
+				musicbrainz,
+				listenbrainz: listenbrainzApi({ recordings: () => LISTENBRAINZ }),
 				deezer: (pick) =>
 					deezerTrack(pick, {
 						isrc: NO_ISRC,
@@ -1624,137 +1579,81 @@ describe("playlist generation core", () => {
 			).toEqual(["/search", "/search", "/track/1", "/track/1"]);
 		});
 
-		test("Last.fm, then ListenBrainz, wins over Deezer's rank", async () => {
-			const deezer = (pick: AskedPick) => deezerTrack(pick, { rank: DEEZER });
-			const musicbrainz = (pick: AskedPick) =>
-				musicbrainzRecording(pick, { mbid: `mb-${pick.title}` });
-			installFakeFetch({
-				openai: () => openaiStream(TWO),
-				musicbrainz,
-				listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 42),
-				lastfm: lastfmCounts,
-				deezer,
+		const nightcall = () =>
+			gatherEvidence(
+				{ artist: "Kavinsky", title: "Nightcall" },
+				{
+					isrc: null,
+					artists: ["Kavinsky"],
+					title: "Nightcall",
+					album: null,
+					durationMs: null,
+				},
+			);
+
+		test("a song's reissues are counted in one call, and the most played speaks for it", async () => {
+			const fake = installFakeFetch({
+				musicbrainz: (asked) =>
+					musicbrainzRecordings(
+						["mb-single", "mb-album"].map((mbid) => ({
+							mbid,
+							title: asked.title,
+							credits: [asked.artist],
+						})),
+					),
+				listenbrainz: listenbrainzApi({
+					recordings: (mbid) => (mbid === "mb-album" ? 30978 : 58),
+				}),
 			});
-			const lastfmFirst = await runCase(CASE, "chatgpt");
-			expect(
-				lastfmFirst.songs.map((s) => s.evidence?.listeners?.source),
-			).toEqual(["lastfm", "lastfm"]);
-			installFakeFetch({
-				openai: () => openaiStream(TWO),
-				musicbrainz,
-				listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 42),
-				deezer,
-			});
-			const listenbrainzNext = await runCase(CASE, "chatgpt");
-			expect(listenbrainzNext.songs[0]?.evidence?.listeners).toEqual({
-				value: 42,
+			expect((await nightcall()).listeners).toEqual({
+				value: 30978,
 				source: "listenbrainz",
 			});
-			expect(listenbrainzNext.popularity?.mainstream).toBe(0);
-		});
-
-		test("ListenBrainz counts listeners when Last.fm fails or counts nobody", async () => {
-			for (const lastfm of [
-				() => Response.json({ error: 29, message: "Rate limit" }),
-				() => lastfmTrack({ tags: ["synthwave"], listeners: 0 }),
-			]) {
-				installFakeFetch({
-					openai: () => openaiStream(TWO),
-					musicbrainz: (pick) =>
-						musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
-					listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 42),
-					lastfm,
-				});
-				const result = await runCase(CASE, "chatgpt");
-				expect(result.songs[0]?.evidence?.listeners).toEqual({
-					value: 42,
-					source: "listenbrainz",
-				});
-			}
-		});
-
-		test("a suffixed title is also asked under its base title, and the larger count wins", async () => {
-			const pick = { artist: "Arovane", title: "Tides - 2022 Remaster" };
-			const counted = async (counts: Record<string, number>) => {
-				const fake = installFakeFetch({
-					lastfm: (params) =>
-						lastfmTrack({
-							tags: [params.get("track") ?? ""],
-							listeners: counts[params.get("track") ?? ""] ?? 0,
-						}),
-				});
-				const evidence = await gatherEvidence(pick, {
-					isrc: null,
-					artists: [pick.artist],
-					title: pick.title,
-					album: null,
-					durationMs: null,
-				});
-				const asked = providerCalls(fake, "ws.audioscrobbler.com").map((r) =>
-					new URL(r.url).searchParams.get("track"),
-				);
-				return { asked, listeners: evidence.listeners, tags: evidence.tags };
-			};
 			expect(
-				await counted({ "Tides - 2022 Remaster": 5877, Tides: 30978 }),
-			).toEqual({
-				asked: ["Tides - 2022 Remaster", "Tides"],
-				listeners: { value: 30978, source: "lastfm" },
-				tags: { value: ["Tides"], source: "lastfm" },
-			});
-			expect(
-				(await counted({ "Tides - 2022 Remaster": 212363, Tides: 7817 }))
-					.listeners,
-			).toEqual({ value: 212363, source: "lastfm" });
-		});
-
-		test("a Last.fm failure is reported as an error, not as no record", async () => {
-			installFakeFetch({
-				openai: () => openaiStream(TWO),
-				lastfm: () => Response.json({ error: 29, message: "Rate limit" }),
-			});
-			const result = await runCase(CASE, "chatgpt");
-			expect(result.songs[0]?.evidence?.sources.lastfm).toBe("error");
-			expect(result.songs[0]?.evidence?.listeners).toBeNull();
-		});
-
-		test("Last.fm answers are read by their error code and shape", async () => {
-			const pick = { artist: "Kavinsky", title: "Nightcall" };
-			const lastfmFor = async (lastfm: () => Response) => {
-				installFakeFetch({ lastfm });
-				const evidence = await gatherEvidence(pick, {
-					isrc: null,
-					artists: [pick.artist],
-					title: pick.title,
-					album: null,
-					durationMs: null,
-				});
-				return [evidence.sources.lastfm, evidence.tags, evidence.listeners];
-			};
-			expect(
-				await lastfmFor(() =>
-					Response.json(
-						{ error: 6, message: "Track not found" },
-						{ status: 400 },
-					),
-				),
-			).toEqual(["unknown", null, null]);
-			expect(
-				await lastfmFor(() =>
-					Response.json({
-						track: { listeners: "12", toptags: { tag: { name: "synthwave" } } },
-					}),
+				providerCalls(fake, "api.listenbrainz.org").map(
+					(r) => r.body?.recording_mbids,
 				),
 			).toEqual([
-				"ok",
-				{ value: ["synthwave"], source: "lastfm" },
-				{ value: 12, source: "lastfm" },
+				["mb-single", "mb-album"],
+				["mb-single", "mb-album"],
 			]);
-			expect(
-				await lastfmFor(() =>
-					Response.json({ track: { toptags: { tag: [] } } }),
-				),
-			).toEqual(["unknown", null, null]);
+		});
+
+		test("a ListenBrainz call that fails or never answers keeps what the other one said", async () => {
+			const lost = [
+				() => new Response("down", { status: 500 }),
+				() => hangs(),
+				// Its browser check for a client that asks too often.
+				() =>
+					new Response("<!DOCTYPE html><title>Verifying</title>", {
+						headers: { "Content-Type": "text/html" },
+					}),
+			];
+			for (const fails of lost) {
+				installFakeFetch({
+					musicbrainz,
+					listenbrainz: (asked) =>
+						asked.path === "/metadata/recording/" ? fails() : counted(asked),
+				});
+				const untagged = await nightcall();
+				expect(untagged.sources.listenbrainz).toBe("ok");
+				expect(untagged.listeners?.value).toBe(LISTENBRAINZ);
+				expect(untagged.tags).toBeNull();
+
+				installFakeFetch({
+					musicbrainz,
+					listenbrainz: (asked) =>
+						asked.path === "/popularity/recording" ? fails() : counted(asked),
+				});
+				const uncounted = await nightcall();
+				expect(uncounted.listeners).toBeNull();
+				expect(uncounted.tags?.value).toEqual(["synthwave"]);
+
+				installFakeFetch({ musicbrainz, listenbrainz: fails });
+				const neither = await nightcall();
+				expect(["error", "timeout"]).toContain(neither.sources.listenbrainz);
+				expect(neither.firstReleaseYear?.value).toBe(2010);
+			}
 		});
 
 		test("a drifted recording takes evidence only from answers matched to it, by ISRC where one is shared", async () => {
@@ -1777,14 +1676,13 @@ describe("playlist generation core", () => {
 							firstReleaseDate: "2014-05-01",
 						},
 					]),
-				listenbrainz: (mbids) => listenbrainzPopularity(mbids[0] ?? "", 42),
+				listenbrainz: listenbrainzApi({ recordings: () => 42 }),
 				deezer: (asked) =>
 					deezerTrack(asked, {
 						isrc: "FRORIGINAL1",
 						bpm: 92,
 					}),
 				lrclib: (asked) => lrclibRecord(asked, { plainLyrics: "words" }),
-				lastfm: () => lastfmTrack({ tags: ["synthwave"], listeners: 900000 }),
 			});
 			const evidence = await gatherEvidence(pick, {
 				isrc: "FRLIVE1",
@@ -1795,7 +1693,10 @@ describe("playlist generation core", () => {
 			});
 			expect(
 				providerCalls(fake, "api.listenbrainz.org").map((r) => r.body),
-			).toEqual([{ recording_mbids: ["mb-live"] }]);
+			).toEqual([
+				{ recording_mbids: ["mb-live"] },
+				{ recording_mbids: ["mb-live"], inc: "tag" },
+			]);
 			expect(evidence).toMatchObject({
 				firstReleaseYear: { value: 2014, source: "musicbrainz" },
 				instrumental: null,
@@ -1806,7 +1707,7 @@ describe("playlist generation core", () => {
 					musicbrainz: "ok",
 					lrclib: "unknown",
 					deezer: "unknown",
-					lastfm: "unknown",
+					lastfm: "off",
 					listenbrainz: "ok",
 				},
 				matchedBy: { musicbrainz: "isrc", listenbrainz: "isrc" },
@@ -1878,15 +1779,14 @@ describe("playlist generation core", () => {
 				openai: () => openaiStream(TWO),
 				musicbrainz: (pick) =>
 					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
-				listenbrainz: () => Response.json([]),
-				lastfm: () => Response.json({ error: 6, message: "Track not found" }),
+				listenbrainz: listenbrainzApi({}),
 			});
 			const result = await runCase(CASE, "chatgpt");
 			expect(result.songs.map((s) => s.evidence?.listeners)).toEqual([
 				null,
 				null,
 			]);
-			expect(result.songs[0]?.evidence?.sources.lastfm).toBe("unknown");
+			expect(result.songs[0]?.evidence?.sources.listenbrainz).toBe("unknown");
 			expect(result.popularity).toEqual({
 				recordings: 2,
 				median: { lastfm: null, listenbrainz: null, deezer: null },
@@ -1915,7 +1815,8 @@ describe("playlist generation core", () => {
 				openai: () => openaiStream(TWO),
 				spotify: (query) =>
 					query.includes("Sunset") ? spotifyNoMatch() : spotifyMatch(query),
-				lastfm: lastfmCounts,
+				musicbrainz,
+				listenbrainz: counted,
 			});
 			const result = await runCase(CASE, "chatgpt");
 			expect(result.songs).toHaveLength(2);
@@ -1941,7 +1842,7 @@ describe("playlist generation core", () => {
 		const SYNTHWAVE = scene({ tags: ["synthwave"] });
 		/** The synthwave scene as MusicBrainz tags it: one act. */
 		const KAVINSKY = [{ id: "mb-kavinsky", name: "Kavinsky" }];
-		/** The synthwave chart on Last.fm: one track. */
+		/** What ListenBrainz tags synthwave: one track. */
 		const CHART: Record<string, [string, string][]> = {
 			synthwave: [["Ulrich", "Sunset - Live"]],
 		};
@@ -1958,7 +1859,7 @@ describe("playlist generation core", () => {
 		const lookups = {
 			scene: SYNTHWAVE,
 			musicbrainzSearch: () => musicbrainzArtists(KAVINSKY),
-			lastfm: lastfmApi({ charts: CHART }),
+			listenbrainz: listenbrainzApi({ charts: CHART }),
 		};
 		const run = async (overrides: Parameters<typeof installFakeFetch>[0]) => {
 			const fake = installFakeFetch({
@@ -1982,7 +1883,7 @@ describe("playlist generation core", () => {
 			};
 		};
 
-		test("a scene brief looks up MusicBrainz and Last.fm and offers what they found to the curator", async () => {
+		test("a scene brief looks up MusicBrainz and ListenBrainz and offers what they found to the curator", async () => {
 			const { fake, lines, event } = await run({});
 			expect(lines.map((l) => l.kind).slice(0, 4)).toEqual([
 				"id",
@@ -1996,14 +1897,16 @@ describe("playlist generation core", () => {
 				musicbrainz: [
 					{ source: "tag", query: 'tag:"synthwave"', status: "ok", hits: 1 },
 				],
-				lastfm: [
+				charts: [
 					{
 						source: "chart",
-						query: "tag.getTopTracks synthwave",
+						query: "lb-radio/tags synthwave",
 						status: "ok",
 						hits: 1,
 					},
 				],
+				// Read by releases before ListenBrainz replaced Last.fm.
+				lastfm: [],
 				excluded: 0,
 				known: 0,
 				pool: { tag: 1, label: 0, chart: 1 },
@@ -2157,7 +2060,7 @@ describe("playlist generation core", () => {
 				{ purpose: "discover" },
 				{
 					scene: () => EMPTY_SCENE,
-					lastfm: notFound,
+					listenbrainz: notFound,
 					gemini: (p) =>
 						geminiStream(
 							p.startsWith("Build")
@@ -2293,7 +2196,7 @@ describe("playlist generation core", () => {
 				intent: easy,
 				gemini: curator,
 				scene: () => EMPTY_SCENE,
-				lastfm: notFound,
+				listenbrainz: notFound,
 			});
 			const result = await runCase(
 				{
@@ -2353,7 +2256,7 @@ describe("playlist generation core", () => {
 								]
 							: KAVINSKY,
 					),
-				lastfm: lastfmApi({
+				listenbrainz: listenbrainzApi({
 					charts: { electronic: [["Perturbator", "Future Club"]] },
 				}),
 			};
@@ -2399,7 +2302,8 @@ describe("playlist generation core", () => {
 							hits: 3,
 						},
 					],
-					lastfm: [{ query: "tag.getTopTracks electronic", hits: 1 }],
+					charts: [{ query: "lb-radio/tags electronic", hits: 1 }],
+					lastfm: [],
 					offered: 2,
 					label: "Widened to Europe, electronic",
 				});
@@ -2474,7 +2378,7 @@ describe("playlist generation core", () => {
 					},
 					{
 						musicbrainzSearch: () => musicbrainzArtists(KAVINSKY),
-						lastfm: notFound,
+						listenbrainz: notFound,
 					},
 				]) {
 					const { fake, lines, event } = await run({ ...thin, ...overrides });
@@ -2613,7 +2517,7 @@ describe("playlist generation core", () => {
 										[{ id: "mb-label-2", name: "Label Two" }],
 										[{ id: "mb-label-3", name: "Label Three" }],
 									]),
-						lastfm: notFound,
+						listenbrainz: notFound,
 					},
 				);
 				const event = lines.find((l) => l.kind === "candidates") as {
@@ -2643,7 +2547,7 @@ describe("playlist generation core", () => {
 								{ id: "mb-act-0", name: "Act 0" },
 								{ id: "mb-unknown", name: "[unknown]" },
 							]),
-						lastfm: lastfmApi({
+						listenbrainz: listenbrainzApi({
 							charts: {
 								synthwave: [
 									["Act 0", "Song 0"],
@@ -2736,7 +2640,7 @@ describe("playlist generation core", () => {
 					scene: SYNTHWAVE,
 					musicbrainzSearch: () =>
 						musicbrainzArtists([{ id: "mb-new", name: "New Act" }]),
-					lastfm: lastfmApi({
+					listenbrainz: listenbrainzApi({
 						charts: { synthwave: [["Kavinsky", "Nightcall"]] },
 					}),
 				});
@@ -2772,8 +2676,8 @@ describe("playlist generation core", () => {
 			});
 		});
 
-		describe("Last.fm sources", () => {
-			const HIT = MAINSTREAM_LISTENERS.lastfm;
+		describe("tracks tagged with the genre", () => {
+			const HIT = MAINSTREAM_LISTENERS.listenbrainz;
 			const chart = (from: number, to: number) =>
 				Array.from({ length: to - from + 1 }, (_, i): [string, string] => [
 					`Chart ${from + i}`,
@@ -2783,23 +2687,20 @@ describe("playlist generation core", () => {
 			const noScene = () => musicbrainzArtists([]);
 			const offer = (lines: Record<string, unknown>[]) =>
 				lines.find((l) => l.kind === "candidates") as {
-					lastfm: {
-						source: string;
-						query: string;
-						status: string;
-						hits: number;
-					}[];
-					artists: { name: string }[];
+					artists: { name: string; listeners: number | null }[];
 					tracks: { artist: string; title: string; listeners: number | null }[];
 					pool: Record<string, number>;
 					popularity: unknown;
 				};
 
-			test("a genre brief offers its Last.fm chart, past the head for Adventurous", async () => {
+			test("a genre brief offers the tracks tagged with it, past the head for Adventurous", async () => {
 				const charts = { synthwave: chart(1, 70) };
 				const balanced = await create(
 					{ purpose: "discover" },
-					{ musicbrainzSearch: noScene, lastfm: lastfmApi({ charts }) },
+					{
+						musicbrainzSearch: noScene,
+						listenbrainz: listenbrainzApi({ charts }),
+					},
 				);
 				expect(offer(balanced.lines).tracks.map((t) => t.title)).toEqual([
 					"Song 1",
@@ -2814,7 +2715,10 @@ describe("playlist generation core", () => {
 				);
 				const adventurous = await create(
 					{ purpose: "discover", creativity: "adventurous" },
-					{ musicbrainzSearch: noScene, lastfm: lastfmApi({ charts }) },
+					{
+						musicbrainzSearch: noScene,
+						listenbrainz: listenbrainzApi({ charts }),
+					},
 				);
 				expect(offer(adventurous.lines).tracks.map((t) => t.title)).toEqual([
 					"Song 11",
@@ -2828,15 +2732,17 @@ describe("playlist generation core", () => {
 
 			test("the offer keeps to the ceiling's share of mainstream candidates, never holding back uncounted ones", async () => {
 				const listeners: Record<string, number> = {};
-				// Chart 7 and 8 have no Last.fm count.
+				// Chart 7 and 8 have no count, so they rank last.
 				for (let i = 1; i <= 10; i++)
-					if (i !== 7 && i !== 8) listeners[`Chart ${i}`] = i <= 6 ? HIT : 100;
+					if (i !== 7 && i !== 8)
+						listeners[chartMbid(`Chart ${i}`, `Song ${i}`)] =
+							i <= 6 ? HIT : 100;
 				const { lines } = await create(
 					{ purpose: "discover" },
 					{
 						musicbrainzSearch: noScene,
-						lastfm: lastfmApi({
-							listeners,
+						listenbrainz: listenbrainzApi({
+							recordings: (mbid) => listeners[mbid],
 							charts: { synthwave: chart(1, 10) },
 						}),
 					},
@@ -2852,58 +2758,60 @@ describe("playlist generation core", () => {
 					["Song 1", HIT],
 					["Song 2", HIT],
 					["Song 3", HIT],
-					["Song 7", null],
-					["Song 8", null],
 					["Song 9", 100],
+					["Song 10", 100],
+					["Song 7", null],
 				]);
 			});
 
-			test("candidates are counted a source at a time in turn, at most five calls at once", async () => {
-				let inFlight = 0;
-				let most = 0;
-				const api = lastfmApi({ charts: { synthwave: chart(1, 20) } });
-				const { fake } = await create(
-					{ purpose: "discover" },
+			test("artists are counted in one call and judged by their own threshold", async () => {
+				const { fake, lines } = await create(
+					{ purpose: "discover", creativity: "adventurous", trackCount: 4 },
 					{
-						scene: scene({ tags: ["synthwave"], labels: ["Outrun"] }),
-						musicbrainzSearch: (entity) =>
-							entity === "artist"
-								? musicbrainzArtists(
-										Array.from({ length: 10 }, (_, i) => ({
-											id: `mb-${i}`,
-											name: `Tagged ${i}`,
-										})),
-									)
-								: musicbrainzReleases([
-										[{ id: "mb-label-1", name: "Label One" }],
-										[{ id: "mb-label-2", name: "Label Two" }],
-									]),
-						lastfm: async (params) => {
-							inFlight += 1;
-							most = Math.max(most, inFlight);
-							await new Promise((resolve) => setTimeout(resolve, 1));
-							inFlight -= 1;
-							return api(params);
-						},
+						musicbrainzSearch: () =>
+							musicbrainzArtists(
+								Array.from({ length: 12 }, (_, i) => ({
+									id: `mb-${i}`,
+									name: `Tagged ${i}`,
+								})),
+							),
+						listenbrainz: listenbrainzApi({
+							// Above a song's threshold; an artist's is higher.
+							artists: (mbid) =>
+								mbid === "mb-1"
+									? MAINSTREAM_ARTIST_LISTENERS
+									: MAINSTREAM_ARTIST_LISTENERS - 1,
+						}),
 					},
 				);
-				const counts = providerCalls(fake, "ws.audioscrobbler.com")
-					.map((r) => new URL(r.url).searchParams)
-					.filter((q) =>
-						["track.getinfo", "artist.gettoptracks"].includes(
-							q.get("method") ?? "",
-						),
-					)
-					.map((q) => q.get("artist"));
-				expect(counts.slice(0, 6)).toEqual([
-					"Label One",
-					"Tagged 0",
-					"Chart 1",
-					"Label Two",
-					"Tagged 1",
-					"Chart 2",
+				const event = offer(lines);
+				expect(event.popularity).toMatchObject({ counted: 12, mainstream: 1 });
+				expect(event.artists[1]).toMatchObject({
+					name: "Tagged 1",
+					listeners: MAINSTREAM_ARTIST_LISTENERS,
+				});
+				const counts = providerCalls(fake, "api.listenbrainz.org").filter((r) =>
+					r.url.endsWith("/popularity/artist"),
+				);
+				expect(counts.map((r) => r.body)).toEqual([
+					{ artist_mbids: Array.from({ length: 12 }, (_, i) => `mb-${i}`) },
 				]);
-				expect(most).toBeLessThanOrEqual(5);
+			});
+
+			test("artists ListenBrainz fails to count are offered as unknown", async () => {
+				const { lines } = await create(
+					{ purpose: "discover" },
+					{
+						listenbrainz: ({ path }) =>
+							path === "/popularity/artist"
+								? new Response("down", { status: 500 })
+								: Response.json([]),
+					},
+				);
+				expect(offer(lines)).toMatchObject({
+					artists: [{ name: "Kavinsky", listeners: null }],
+					popularity: { counted: 0, mainstream: 0 },
+				});
 			});
 
 			test("a plan the curator fails to write costs only the planned sources", async () => {
@@ -2913,7 +2821,9 @@ describe("playlist generation core", () => {
 						scene: () => {
 							throw new Error("planner down");
 						},
-						lastfm: lastfmApi({ charts: { synthwave: chart(1, 5) } }),
+						listenbrainz: listenbrainzApi({
+							charts: { synthwave: chart(1, 5) },
+						}),
 					},
 				);
 				const event = offer(lines) as ReturnType<typeof offer> & {
@@ -2932,26 +2842,24 @@ describe("playlist generation core", () => {
 				]);
 			});
 
-			test("under Room's floor each source offers its mainstream candidates first, and uncounted ones in chart order", async () => {
-				const listeners: Record<string, number> = {};
-				for (const i of [16, 17, 18]) listeners[`Chart ${i}`] = HIT;
-				// Counted below the threshold, so no further forward than the
-				// uncounted songs before it.
-				listeners["Chart 20"] = 100;
+			test("under Room's floor each source offers its mainstream candidates first, and the rest in order", async () => {
+				const hits = [21, 22, 23].map((i) =>
+					chartMbid(`Chart ${i}`, `Song ${i}`),
+				);
 				const { lines } = await create(
 					{ purpose: "room", creativity: "adventurous" },
 					{
 						musicbrainzSearch: noScene,
-						lastfm: lastfmApi({
-							listeners,
+						listenbrainz: listenbrainzApi({
+							recordings: (mbid) => (hits.includes(mbid) ? HIT : 100),
 							charts: { synthwave: chart(1, 30) },
 						}),
 					},
 				);
 				expect(offer(lines).tracks.map((t) => t.title)).toEqual([
-					"Song 16",
-					"Song 17",
-					"Song 18",
+					"Song 21",
+					"Song 22",
+					"Song 23",
 					"Song 11",
 					"Song 12",
 					"Song 13",
@@ -2961,7 +2869,7 @@ describe("playlist generation core", () => {
 
 		test("a chart track by an excluded artist is never offered", async () => {
 			const { fake, event } = await run({
-				lastfm: lastfmApi({
+				listenbrainz: listenbrainzApi({
 					charts: {
 						synthwave: [
 							["Daft Punk", "Around the World"],
@@ -2981,7 +2889,7 @@ describe("playlist generation core", () => {
 		test("only the first chart track by an artist is offered", async () => {
 			const { event } = await run({
 				musicbrainzSearch: () => musicbrainzArtists([]),
-				lastfm: lastfmApi({
+				listenbrainz: listenbrainzApi({
 					charts: {
 						synthwave: [
 							["Kavinsky", "Odd Look"],
@@ -3005,12 +2913,12 @@ describe("playlist generation core", () => {
 				scene: () => {
 					throw new Error("planner down");
 				},
-				lastfm: notFound,
+				listenbrainz: notFound,
 			});
 			expect(event).toMatchObject({
 				status: "error",
 				musicbrainz: [],
-				lastfm: [{ source: "chart", status: "ok", hits: 0 }],
+				charts: [{ source: "chart", status: "error", hits: 0 }],
 				artists: [],
 				tracks: [],
 			});
@@ -3025,7 +2933,7 @@ describe("playlist generation core", () => {
 		test("an empty plan means plain generation without an error", async () => {
 			const { fake, event } = await run({
 				scene: () => EMPTY_SCENE,
-				lastfm: lastfmApi({ charts: {} }),
+				listenbrainz: listenbrainzApi({ charts: {} }),
 			});
 			expect(event).toMatchObject({
 				status: "ok",
@@ -3038,7 +2946,7 @@ describe("playlist generation core", () => {
 		});
 
 		test("one failed chart lookup drops only itself", async () => {
-			const italo = lastfmApi({
+			const italo = listenbrainzApi({
 				charts: { "italo disco": [["Ulrich", "Sunset - Live"]] },
 			});
 			const { fake, event } = await run({
@@ -3046,21 +2954,21 @@ describe("playlist generation core", () => {
 					geminiStream(
 						JSON.stringify({ genres: ["synthwave", "italo disco"] }),
 					),
-				lastfm: (params) =>
-					params.get("tag") === "synthwave"
+				listenbrainz: (asked) =>
+					asked.tag === "synthwave"
 						? new Response("down", { status: 500 })
-						: italo(params),
+						: italo(asked),
 			});
 			expect(event).toMatchObject({
 				status: "ok",
-				lastfm: [
-					{ query: "tag.getTopTracks synthwave", status: "error", hits: 0 },
-					{ query: "tag.getTopTracks italo disco", status: "ok", hits: 1 },
+				charts: [
+					{ query: "lb-radio/tags synthwave", status: "error", hits: 0 },
+					{ query: "lb-radio/tags italo disco", status: "ok", hits: 1 },
 				],
 				tracks: [{ artist: "Ulrich" }],
 			});
 			expect(
-				((event?.lastfm ?? []) as { error?: string }[])[0]?.error,
+				((event?.charts ?? []) as { error?: string }[])[0]?.error,
 			).toContain("500");
 			expect(generationPrompt(fake)).toContain("- Ulrich - Sunset - Live");
 		});
@@ -3068,12 +2976,12 @@ describe("playlist generation core", () => {
 		test("every lookup failing records the cause and generation runs without candidates", async () => {
 			const { fake, lines, event } = await run({
 				musicbrainzSearch: () => new Response("busy", { status: 503 }),
-				lastfm: () => new Response("down", { status: 500 }),
+				listenbrainz: () => new Response("down", { status: 500 }),
 			});
 			expect(event).toMatchObject({
 				status: "error",
 				musicbrainz: [{ source: "tag", status: "error" }],
-				lastfm: [{ source: "chart", status: "error" }],
+				charts: [{ source: "chart", status: "error" }],
 				artists: [],
 				tracks: [],
 			});
@@ -3083,19 +2991,19 @@ describe("playlist generation core", () => {
 			expect(slots(lines)).toHaveLength(2);
 		});
 
-		test("a chart lookup past its deadline counts as failed when Last.fm never answers", async () => {
+		test("a chart lookup past its deadline counts as failed when ListenBrainz never answers", async () => {
 			const realTimeout = AbortSignal.timeout;
 			AbortSignal.timeout = (ms: number) =>
-				realTimeout.call(AbortSignal, ms === 5000 ? 1 : ms);
+				realTimeout.call(AbortSignal, ms === 9000 ? 1 : ms);
 			try {
 				const { lines, event } = await run({
-					lastfm: (params) =>
-						params.get("method") === "tag.gettoptracks" ? hangs() : notFound(),
+					listenbrainz: ({ path }) =>
+						path === "/lb-radio/tags" ? hangs() : notFound(),
 				});
 				expect(event).toMatchObject({
 					status: "ok",
-					lastfm: [
-						{ query: "tag.getTopTracks synthwave", status: "error", hits: 0 },
+					charts: [
+						{ query: "lb-radio/tags synthwave", status: "error", hits: 0 },
 					],
 					artists: [{ name: "Kavinsky" }],
 					tracks: [],
@@ -3127,7 +3035,7 @@ describe("playlist generation core", () => {
 			expect(result.candidates).toMatchObject({
 				status: "ok",
 				musicbrainz: [{ query: 'tag:"synthwave"' }],
-				lastfm: [{ query: "tag.getTopTracks synthwave" }],
+				charts: [{ query: "lb-radio/tags synthwave" }],
 			});
 			expect(result.candidates?.userPrompt).toContain('"task":"plan-scene"');
 			expect(result.generation.userPrompt).toContain("- Kavinsky");
@@ -4136,15 +4044,18 @@ describe("playlist generation core", () => {
 					artist: artistOf(query),
 				},
 			]);
-		const HIT = MAINSTREAM_LISTENERS.lastfm;
-		/** Last.fm counts by artist; an artist left out has no Last.fm record. */
-		const listeners =
-			(counts: Record<string, number>) => (params: URLSearchParams) => {
-				const count = counts[params.get("artist") ?? ""];
-				return count === undefined
-					? Response.json({ error: 6, message: "Track not found" })
-					: lastfmTrack({ listeners: count });
-			};
+		const HIT = MAINSTREAM_LISTENERS.listenbrainz;
+		/** ListenBrainz counts by artist; an artist left out is not counted. */
+		const listeners = (counts: Record<string, number>) => ({
+			musicbrainz: (pick: AskedPick) =>
+				musicbrainzRecording(pick, {
+					mbid: `mb-${pick.artist}`,
+					firstReleaseDate: "",
+				}),
+			listenbrainz: listenbrainzApi({
+				recordings: (mbid) => counts[mbid.slice("mb-".length)],
+			}),
+		});
 		const create = async (body: Record<string, unknown>) =>
 			readNdjson(
 				await createPlaylist(
@@ -4219,7 +4130,7 @@ describe("playlist generation core", () => {
 					gemini: () => geminiStream(curate("Golf")),
 					intent: classicsRead,
 					spotify,
-					lastfm: listeners({ ...famous, Golf: 100 }),
+					...listeners({ ...famous, Golf: 100 }),
 					library: () =>
 						savedTracks(
 							["Alpha", "Bravo", "Charlie"].map((artist) => ({
@@ -4356,7 +4267,7 @@ describe("playlist generation core", () => {
 			const fake = installFakeFetch({
 				gemini: () => geminiStream(curate("Golf", "Hotel", "India")),
 				spotify,
-				lastfm: listeners({
+				...listeners({
 					Alpha: HIT,
 					Bravo: HIT,
 					Charlie: HIT,
@@ -4409,7 +4320,7 @@ describe("playlist generation core", () => {
 			const fake = installFakeFetch({
 				gemini: () => geminiStream(curate("Golf", "Hotel")),
 				spotify,
-				lastfm: listeners({ Alpha: 100, Golf: HIT, Hotel: HIT }),
+				...listeners({ Alpha: 100, Golf: HIT, Hotel: HIT }),
 			});
 			const lines = await create({ purpose: "room" });
 			const final = slots(lines);
@@ -4446,11 +4357,11 @@ describe("playlist generation core", () => {
 				expect(systemPrompt).toContain(status);
 		});
 
-		test("Room keeps picks Last.fm does not count when Deezer ranks them mainstream", async () => {
+		test("Room keeps picks ListenBrainz does not count when Deezer ranks them mainstream", async () => {
 			installFakeFetch({
 				gemini: () => geminiStream(curate("Golf", "Hotel")),
 				spotify,
-				lastfm: listeners({ Golf: HIT, Hotel: HIT }),
+				...listeners({ Golf: HIT, Hotel: HIT }),
 				deezer: (pick) =>
 					deezerTrack(pick, {
 						isrc: NO_ISRC,
@@ -4476,10 +4387,10 @@ describe("playlist generation core", () => {
 			installFakeFetch({
 				gemini: () => geminiStream(curate("Golf", "Hotel", "India")),
 				spotify,
-				lastfm: listeners({
+				...listeners({
 					Alpha: HIT,
 					Bravo: 100,
-					Delta: 5000,
+					Delta: HIT - 1000,
 					Echo: 200,
 					Foxtrot: 300,
 					Golf: HIT,
@@ -4507,25 +4418,24 @@ describe("playlist generation core", () => {
 		});
 
 		test("the floor ranks picks by how near they come to their own source's threshold", async () => {
-			const LB = MAINSTREAM_LISTENERS.listenbrainz;
+			const DEEZER = MAINSTREAM_LISTENERS.deezer;
+			const ranks: Record<string, number> = {
+				Alpha: DEEZER,
+				Bravo: DEEZER * 0.8,
+				Delta: DEEZER * 0.6,
+				Echo: DEEZER * 0.76,
+				Foxtrot: DEEZER * 0.84,
+				Golf: DEEZER,
+				Hotel: DEEZER,
+			};
 			installFakeFetch({
 				gemini: () => geminiStream(curate("Golf", "Hotel")),
 				spotify,
-				musicbrainz: (pick) =>
-					musicbrainzRecording(pick, { mbid: `mb-${pick.title}` }),
-				listenbrainz: (mbids) =>
-					mbids[0]?.includes("Charlie")
-						? listenbrainzPopularity(mbids[0], LB - 100)
-						: Response.json([]),
-				lastfm: listeners({
-					Alpha: HIT,
-					Bravo: HIT * 0.8,
-					Delta: HIT * 0.6,
-					Echo: HIT * 0.76,
-					Foxtrot: HIT * 0.84,
-					Golf: HIT,
-					Hotel: HIT,
-				}),
+				...listeners({ Charlie: HIT - 100 }),
+				deezer: (pick) =>
+					pick.artist in ranks
+						? deezerTrack(pick, { isrc: NO_ISRC, rank: ranks[pick.artist] })
+						: notFound(),
 			});
 			const final = slots(await create({ purpose: "room" }));
 			// Charlie's ListenBrainz count is the smallest number but the
@@ -4545,7 +4455,7 @@ describe("playlist generation core", () => {
 				gemini: () => geminiStream(curate("Golf", "Hotel")),
 				spotify,
 				library: () => savedTracks([{ id: "id-Golf", artist: "Golf" }]),
-				lastfm: listeners({
+				...listeners({
 					Alpha: HIT,
 					Bravo: HIT,
 					Charlie: HIT,
@@ -4580,7 +4490,7 @@ describe("playlist generation core", () => {
 			installFakeFetch({
 				gemini: () => geminiStream(curate()),
 				spotify,
-				lastfm: listeners(famous),
+				...listeners(famous),
 			});
 			expect(
 				popularityLine(await create({ creativity: "adventurous" })),
@@ -4588,7 +4498,7 @@ describe("playlist generation core", () => {
 			installFakeFetch({
 				gemini: () => geminiStream(curate()),
 				spotify,
-				lastfm: listeners(famous),
+				...listeners(famous),
 			});
 			expect(popularityLine(await create({ creativity: "safe" }))).toEqual({
 				kind: "popularity",
@@ -4596,8 +4506,8 @@ describe("playlist generation core", () => {
 				recordings: 6,
 				mainstream: 6,
 				unknown: 0,
-				median: { lastfm: HIT, listenbrainz: null, deezer: null },
-				counted: { lastfm: 6, listenbrainz: 0, deezer: 0 },
+				median: { lastfm: null, listenbrainz: HIT, deezer: null },
+				counted: { lastfm: 0, listenbrainz: 6, deezer: 0 },
 			});
 		});
 
@@ -4605,7 +4515,7 @@ describe("playlist generation core", () => {
 			installFakeFetch({
 				gemini: () => geminiStream(curate("Golf")),
 				spotify,
-				lastfm: listeners({ Alpha: HIT, Bravo: HIT, Charlie: HIT, Golf: HIT }),
+				...listeners({ Alpha: HIT, Bravo: HIT, Charlie: HIT, Golf: HIT }),
 				openai: (p) =>
 					openaiStream(
 						p.startsWith('{"task":"rerank"')
@@ -4648,7 +4558,7 @@ describe("playlist generation core", () => {
 			installFakeFetch({
 				gemini: () => geminiStream(curate("Golf", "Hotel")),
 				spotify,
-				lastfm: listeners({
+				...listeners({
 					Alpha: HIT,
 					Bravo: HIT,
 					Charlie: HIT,

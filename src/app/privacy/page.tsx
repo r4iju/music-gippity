@@ -77,13 +77,13 @@ export default function PrivacyPage() {
 					<li>
 						<strong>Music databases</strong>: to find candidates, genre, scene
 						and label terms worked out from your brief are searched on
-						MusicBrainz and Last.fm. To check the songs the AI proposes, only
-						their artist and song names are looked up on MusicBrainz, Last.fm,
-						Deezer, lrclib and ListenBrainz, to gather facts such as release
-						year and whether a recording is instrumental. Nothing read from
-						Spotify is sent to them: no Spotify ids, recording codes (ISRC),
-						titles or album names. The app matches their answers to the Spotify
-						recording itself.
+						MusicBrainz and ListenBrainz. To check the songs the AI proposes,
+						only their artist and song names are looked up on MusicBrainz,
+						Deezer and lrclib, and the MusicBrainz ids found for them on
+						ListenBrainz, to gather facts such as release year and whether a
+						recording is instrumental. Nothing read from Spotify is sent to
+						them: no Spotify ids, recording codes (ISRC), titles or album names.
+						The app matches their answers to the Spotify recording itself.
 					</li>
 				</ul>
 			</Section>

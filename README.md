@@ -26,7 +26,7 @@ metadata, playlists, user data) into an AI model. The app's invariant:
 **nothing read from Spotify ever enters an engine request**.
 
 - Prompts receive the brief, the settings, the engine's own picks and evidence
-  from open databases (MusicBrainz, Last.fm, Deezer, lrclib, ListenBrainz).
+  from open databases (MusicBrainz, ListenBrainz, Deezer, lrclib).
   They never receive Spotify titles, ids, ISRCs, artwork or the listener's
   library.
 - A recording's ISRC, title, album and duration are used only as lookup keys
@@ -60,7 +60,8 @@ Songs Spotify cannot find are retried with a plain-text search and, failing
 that, replaced in place by a substitute from the same engine.
 
 A *Discover* playlist offers the curator candidates from MusicBrainz (artists
-by tag, area and label) and Last.fm charts. The listener's known tracks then
+by tag, area and label) and popular tracks tagged with the brief's genres on
+ListenBrainz. The listener's known tracks then
 filter those candidates and cap how many known tracks and artists remain.
 
 When a brief asks for no vocals, the resolved recordings are reviewed after
@@ -106,7 +107,6 @@ bun run eval       # live curator eval against real engines; see evals/README.md
 | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Spotify developer app |
 | `OPENAI_KEY`, `OPENAI_ORGANIZATION_ID` | OpenAI engine |
 | `GEMINI_API_KEY` | Gemini engine |
-| `LASTFM_API_KEY` | Optional; Last.fm evidence is off without it |
 | `EVAL_SPOTIFY_MARKET` | Country the eval searches in (default `US`); the app uses the listener's |
 | `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN` | Database |
 
