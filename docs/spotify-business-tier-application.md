@@ -138,16 +138,19 @@ the reference answer if a reviewer asks.
 > The app uses a third-party large language model (OpenAI or Google Gemini,
 > chosen by the user) to propose artist and song names from the user's text
 > brief. The model receives only the user's brief, the chosen settings, its
-> own earlier suggestions, and facts from open music databases (MusicBrainz,
-> Last.fm, Deezer, lrclib, ListenBrainz) about those suggestions.
+> own earlier suggestions, artists and tracks found on open music databases
+> (MusicBrainz, ListenBrainz) by searching for the brief's genres, scene and
+> labels, and facts from open databases (those two, Deezer and lrclib) about
+> its suggestions.
 >
 > No Spotify Content is ever sent to a model: not catalogue metadata, not
 > search results, not track ids or ISRCs, not artwork, not playlists, and not
-> the user's listening history or library. Spotify is called only after the
-> model has answered, to look the names up and to create the playlist. We do
-> not train, fine-tune or otherwise build any model, and we have an
-> automated test that fails our build if a Spotify string appears in a model
-> request. This was rebuilt specifically to meet section III.14 of the
+> the user's listening history or library. Before the model proposes songs,
+> Spotify is read only for the tracks the user already knows, which stay in
+> the app; the names are looked up and the playlist is created after the
+> model has answered. We do not train, fine-tune or otherwise build any
+> model, and we have an automated test that fails our build if a Spotify
+> string appears in a model request. This was rebuilt specifically to meet section III.14 of the
 > Developer Policy after an earlier version of the app was declined.
 
 **Scopes requested and why**
@@ -161,10 +164,12 @@ the reference answer if a reviewer asks.
 
 **Third parties**
 
-> The app asks open music databases (MusicBrainz, Last.fm, Deezer, lrclib,
-> ListenBrainz) for facts such as release year and whether a recording is
-> instrumental. They are asked only about the AI's own suggestions (the
-> artist and song names it proposed), never about anything Spotify returned:
+> The app searches two open music databases (MusicBrainz, ListenBrainz) for
+> artists and tracks matching the genres, scene and labels of the user's
+> brief, and asks them, Deezer and lrclib for facts such as release year and
+> whether a recording is instrumental. They are asked only about the brief,
+> what those searches found and the AI's own suggestions (the artist and
+> song names it proposed), never about anything Spotify returned:
 > no Spotify ids, ISRCs, titles, album names or durations are sent to them.
 > The app matches their answers to the Spotify recording in its own code.
 

@@ -81,20 +81,20 @@ already gathers: "artist country" counts the case's distinct artists by
 MusicBrainz country (an artist without country evidence counts as unknown),
 "first release years" spans the MusicBrainz first-release years with their
 median, "long tail" counts recordings not mainstream or of
-unknown popularity, and "Deezer counted" counts recordings only Deezer's rank
-counted. "Identity-level evidence" counts resolved recordings for which an
-open database answered with the recording's own ISRC; evidence sources are
-asked about the pick and matched to the recording inside the app, so this is
-the precision a change to the lookups can lose. Results saved before matches
-were recorded count a MusicBrainz or Deezer answer, since both were then asked
-by ISRC. The report and console end with the distinct artists across all
-cases, in total and per engine, and with identity-level evidence across the
-run, the figure to compare before and after such a change. These columns are
-report-only and never fail
-the command; results saved before the evidence or per-source counts existed
-show `n/a`. Overlap is
-computed against the latest earlier run with the same brief, count,
-creativity, engine and model, and is a drift signal, not a quality score.
+unknown popularity, and "Deezer counted" counts recordings whose popularity
+was read from Deezer's rank. "Identity-level evidence" counts resolved
+recordings for which an open database answered with the recording's own
+ISRC; evidence sources are asked about the pick and matched to the recording
+inside the app, so this is the precision a change to the lookups can lose.
+Results saved before matches were recorded count a MusicBrainz or Deezer
+answer, since both were then asked by ISRC. The report and console end with
+the distinct artists across all cases, in total and per engine, and with
+identity-level evidence across the run, the figure to compare before and
+after such a change. These columns are report-only and never fail the
+command; results saved before the evidence or per-source counts existed show
+`n/a`. Overlap is computed against the latest earlier run with the same
+brief, count, creativity, engine and model, and is a drift signal, not a
+quality score.
 
 ### Judge robustness
 

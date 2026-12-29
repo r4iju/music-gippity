@@ -4,7 +4,7 @@ import { PURPOSE, type Purpose } from "~/lib/purpose";
 
 // Every prompt built here carries the listener's brief and settings, the
 // curator's own earlier picks and facts from open music databases
-// (MusicBrainz, Last.fm). Nothing read from Spotify, neither the listener's
+// (MusicBrainz, ListenBrainz). Nothing read from Spotify, neither the listener's
 // account nor catalogue metadata, is ever part of an engine request: the
 // Spotify Developer Policy forbids ingesting Spotify content into an AI
 // model, and tests/spotify-content-boundary.test.ts holds the line.
@@ -53,7 +53,7 @@ interface PlaylistPromptProps {
 	purpose: Purpose;
 	/** Artists MusicBrainz found for the brief's scene or label. */
 	candidateArtists?: ArtistCandidate[];
-	/** Tracks on Last.fm's charts for the intent's genres. */
+	/** Popular tracks ListenBrainz tags with the intent's genres. */
 	candidateTracks?: TrackCandidate[];
 	/** The intent read a classics request from the brief. */
 	classics?: boolean;
@@ -100,7 +100,7 @@ ${artistList(candidateArtists)}`
 	const tracks = candidateTracks.length
 		? `
 
-Tracks Last.fm's listeners play most under the brief's genres:
+Popular tracks found by genre searches for this brief; a genre tag may be the artist's or simply wrong, so skip a track that does not fit:
 ${trackList(candidateTracks)}`
 		: "";
 	const any = candidateArtists.length || candidateTracks.length;

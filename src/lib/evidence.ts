@@ -3,6 +3,7 @@ import type { Song } from "~/contexts/playlist-provider";
 import type { Intent } from "./intent";
 import { baseTitle, normalize, versionTokens } from "./resolution";
 
+/** `lastfm` is no longer asked; saved playlists still hold its answers. */
 export const EVIDENCE_SOURCES = [
 	"musicbrainz",
 	"lrclib",
@@ -12,11 +13,11 @@ export const EVIDENCE_SOURCES = [
 ] as const;
 export type EvidenceSource = (typeof EVIDENCE_SOURCES)[number];
 
-/** Sources that count listeners, in the order they are asked. */
-export const LISTENER_SOURCES = ["lastfm", "listenbrainz", "deezer"] as const;
+/** Sources that count listeners, the first to count a recording used. */
+export const LISTENER_SOURCES = ["lastfm", "deezer", "listenbrainz"] as const;
 export type ListenerSource = (typeof LISTENER_SOURCES)[number];
 
-/** Why a source gave no fact: no record, a failure, a deadline, or no key. */
+/** Why a source gave no fact: no record, a failure, a deadline, or not asked. */
 export const SOURCE_STATUSES = [
 	"ok",
 	"unknown",

@@ -63,7 +63,7 @@ An artist and title the curator names from memory, before Spotify confirms the r
 _Avoid_: suggestion, song, track
 
 **Candidate**:
-An artist from MusicBrainz (by tag, area or label) or a track from Last.fm's tag charts, looked up for the brief before generation and offered to the curator to pick from. Candidates come from open databases, never from Spotify.
+An artist from MusicBrainz (by tag, area or label) or a popular track tagged with the brief's genre on ListenBrainz, looked up for the brief before generation and offered to the curator to pick from. Candidates come from open databases, never from Spotify.
 _Avoid_: pool (that is post-generation), option
 
 **Slot**:

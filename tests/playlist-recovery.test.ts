@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { type Evidence, EvidenceSchema } from "~/lib/evidence";
 import {
 	applyGenerationLine,
 	emptyDraft,
@@ -9,6 +10,7 @@ import {
 	startGeneration,
 } from "~/lib/playlist-generation";
 import { PlaylistLineSchema } from "~/lib/playlist-stream";
+import { mainstreamStatus } from "~/lib/popularity";
 
 const request = {
 	prompt: "Pop for a heavy workout",
@@ -98,6 +100,90 @@ test("a candidates line that widened the scene labels the draft's chip; one that
 	);
 	for (const line of [candidates(), candidates(widening(null))])
 		expect(applyGenerationLine(draft, "run", line).widened).toBeUndefined();
+});
+
+test("a candidates event saved with Last.fm's charts still loads", () => {
+	const search = {
+		source: "chart",
+		query: "tag.getTopTracks synthwave",
+		status: "ok",
+		hits: 1,
+	};
+	const saved = {
+		kind: "candidates",
+		engine: "chatgpt",
+		model: "fake",
+		status: "ok",
+		systemPrompt: "",
+		userPrompt: "",
+		raw: "",
+		totalMs: 0,
+		musicbrainz: [],
+		lastfm: [search],
+		excluded: 0,
+		known: 0,
+		pool: { tag: 0, label: 0, chart: 1 },
+		artists: [],
+		tracks: [
+			{
+				artist: "Artist",
+				title: "Track",
+				source: "chart",
+				tag: "synthwave",
+				listeners: 300000,
+			},
+		],
+		popularity: { budget: null, counted: 1, mainstream: 1 },
+		widening: {
+			status: "ok",
+			reason: "",
+			userPrompt: "",
+			raw: "",
+			plan: null,
+			musicbrainz: [],
+			lastfm: [search],
+			pool: { tag: 0, label: 0, chart: 0 },
+			offered: 0,
+			label: null,
+		},
+	};
+	expect(PlaylistLineSchema.parse(saved)).toMatchObject({
+		charts: [],
+		lastfm: [search],
+		widening: { charts: [], lastfm: [search] },
+	});
+});
+
+test("a playlist saved with Last.fm evidence still opens", () => {
+	const evidence = {
+		firstReleaseYear: null,
+		artistCountry: null,
+		credits: null,
+		instrumental: null,
+		tempo: null,
+		gain: null,
+		version: null,
+		tags: { value: ["synthwave"], source: "lastfm" },
+		listeners: { value: 300000, source: "lastfm" },
+		sources: {
+			musicbrainz: "ok",
+			lrclib: "ok",
+			deezer: "ok",
+			lastfm: "ok",
+			listenbrainz: "unknown",
+		},
+		matchedBy: { lastfm: "metadata" },
+	};
+	expect(EvidenceSchema.parse(evidence)).toEqual(evidence as Evidence);
+	const draft = startGeneration(emptyDraft(), request, "run");
+	const saved = { ...draft, songs: [{ ...song, evidence }] };
+	expect(restoreDraft(JSON.stringify(saved)).songs[0]).toMatchObject({
+		title: "Track",
+		evidence,
+	});
+	expect(mainstreamStatus(evidence.listeners as Evidence["listeners"])).toBe(
+		"mainstream",
+	);
 });
 
 test("late events from replaced requests cannot corrupt the current draft", () => {

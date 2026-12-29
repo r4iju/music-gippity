@@ -47,9 +47,9 @@ export type SongSource = (typeof SONG_SOURCES)[number];
 
 /**
  * Where a candidate came from: an artist MusicBrainz tags with the brief's
- * scene or credits on its label, or a track on Last.fm's chart for one of
- * the intent's genres. Candidates come from open music databases only:
- * nothing read from Spotify is ever offered to an engine.
+ * scene or credits on its label, or (`chart`) a popular track ListenBrainz
+ * tags with one of the intent's genres. Candidates come from open music
+ * databases only: nothing read from Spotify is ever offered to an engine.
  */
 export const CANDIDATE_SOURCES = ["tag", "label", "chart"] as const;
 export type CandidateSource = (typeof CANDIDATE_SOURCES)[number];
@@ -276,9 +276,10 @@ export const PopularityEventSchema = z.discriminatedUnion("status", [
 export type PopularityEvent = z.infer<typeof PopularityEventSchema>;
 
 /**
- * Last.fm listeners of a candidate, counted before it is offered; for an
- * artist, those of their most played track. Null when Last.fm had no
- * count in time, which counts as unknown.
+ * ListenBrainz listeners of a candidate, counted before it is offered; for
+ * an artist, everyone who played anything of theirs. Null when it had no
+ * count in time, which counts as unknown. Events saved before ListenBrainz
+ * replaced Last.fm hold Last.fm's counts.
  */
 const listeners = z.number().int().nullable();
 
@@ -299,7 +300,7 @@ export const ArtistCandidateSchema = z.object({
 export type ArtistCandidate = z.infer<typeof ArtistCandidateSchema>;
 
 /**
- * A track on Last.fm's chart for one of the intent's genres. It is offered
+ * A popular track tagged with one of the intent's genres. It is offered
  * by artist and title, not verified on Spotify, and resolves like any pick.
  */
 export const TrackCandidateSchema = z.object({
@@ -311,7 +312,7 @@ export const TrackCandidateSchema = z.object({
 });
 export type TrackCandidate = z.infer<typeof TrackCandidateSchema>;
 
-/** One MusicBrainz or Last.fm lookup as sent, and how it went. */
+/** One MusicBrainz or ListenBrainz lookup as sent, and how it went. */
 export const ArtistSearchSchema = z.object({
 	source: z.enum(LOOKUP_SOURCES),
 	query: z.string(),
@@ -320,6 +321,13 @@ export const ArtistSearchSchema = z.object({
 	error: z.string().optional(),
 });
 export type ArtistSearch = z.infer<typeof ArtistSearchSchema>;
+
+const chartSearches = {
+	/** Absent in events saved when the charts were Last.fm's. */
+	charts: z.array(ArtistSearchSchema).default([]),
+	/** Last.fm's charts, now always empty: releases before that require it. */
+	lastfm: z.array(ArtistSearchSchema).default([]),
+};
 
 const SourceCountsSchema = z.object(
 	Object.fromEntries(
@@ -330,7 +338,7 @@ const SourceCountsSchema = z.object(
 /**
  * The one widened lookup round a thin pool gets. `plan` is the soft half
  * the widened plan may broaden: the MusicBrainz scene (tags and area) and the
- * genres whose Last.fm charts it adds. The era never widens, because no
+ * genres whose popular tracks it adds. The era never widens, because no
  * candidate lookup filters by it; plans saved before that may still carry
  * one. A plan that alters a hard rule or the language is `discarded` with
  * the reason in `error`. `pool` counts the widened
@@ -354,7 +362,7 @@ export const WideningSchema = z.object({
 		})
 		.nullable(),
 	musicbrainz: z.array(ArtistSearchSchema),
-	lastfm: z.array(ArtistSearchSchema),
+	...chartSearches,
 	pool: SourceCountsSchema,
 	offered: z.number().int(),
 	label: z.string().nullable(),
@@ -364,7 +372,7 @@ export type Widening = z.infer<typeof WideningSchema>;
 
 /**
  * The scene plan the curator wrote for the brief and what MusicBrainz and
- * Last.fm returned for it. `excluded` counts the hits by an artist the
+ * ListenBrainz returned for it. `excluded` counts the hits by an artist the
  * intent rules out and `known` those by an artist a budgeted playlist
  * keeps off, duplicates included in both. `pool` counts each source's
  * candidates after filtering, capped at five a track; `artists` and
@@ -382,7 +390,7 @@ export const CandidatesEventSchema = z.object({
 	raw: z.string(),
 	totalMs: z.number(),
 	musicbrainz: z.array(ArtistSearchSchema),
-	lastfm: z.array(ArtistSearchSchema),
+	...chartSearches,
 	excluded: z.number().int(),
 	known: z.number().int(),
 	pool: SourceCountsSchema,
@@ -390,7 +398,7 @@ export const CandidatesEventSchema = z.object({
 	tracks: z.array(TrackCandidateSchema),
 	/**
 	 * The popularity budget the offer was drawn under, how many pooled
-	 * candidates Last.fm counted in time, and how many offered are
+	 * candidates ListenBrainz counted in time, and how many offered are
 	 * mainstream.
 	 */
 	popularity: z.object({

@@ -7,7 +7,7 @@ import type {
 	SourceStatus,
 } from "~/lib/evidence";
 import { baseTitle, releaseYear } from "~/lib/resolution";
-import { hasLastfmKey, type LastfmTrack, trackInfo } from "../lastfm";
+import { recordingListeners, recordingTags } from "../listenbrainz";
 import { getMusicBrainzLimiter, USER_AGENT, unquoted } from "../musicbrainz";
 import { matchRecords, type ResolvedRecording } from "./match";
 
@@ -30,6 +30,7 @@ const REVALIDATE_SECONDS = 60 * 60 * 24 * 30;
 // own is often far down the list.
 const MUSICBRAINZ_SEARCH_LIMIT = 50;
 const DEEZER_SEARCH_LIMIT = 25;
+const MAX_TAGS = 5;
 // Deezer names artists in the language it reads from the request, and
 // matching compares those names with Spotify's.
 const DEEZER_HEADERS = { "Accept-Language": "en" };
@@ -99,7 +100,7 @@ const creditsOf = (recording: MusicBrainzRecording) =>
 const musicbrainzLookup = (pick: AskedPick, recording: ResolvedRecording) =>
 	getMusicBrainzLimiter().run(() =>
 		withDeadline<{
-			mbid: string;
+			mbids: string[];
 			artistMbid: string | null;
 			firstReleaseYear: number | null;
 			credits: string[];
@@ -140,7 +141,7 @@ const musicbrainzLookup = (pick: AskedPick, recording: ResolvedRecording) =>
 				status: "ok",
 				match: matched.level,
 				value: {
-					mbid: best.id,
+					mbids: matched.records.map((found) => found.id),
 					artistMbid: best["artist-credit"]?.[0]?.artist?.id ?? null,
 					firstReleaseYear: years.length ? Math.min(...years) : null,
 					credits: creditsOf(best),
@@ -280,48 +281,46 @@ const deezerLookup = (pick: AskedPick, recording: ResolvedRecording) =>
 				bpm: measured.bpm || null,
 				gain: typeof measured.gain === "number" ? measured.gain : null,
 				version: best.title_version?.trim() || null,
-				// A rank of 0, like a Last.fm count of 0, says nothing of the song.
+				// A rank of 0 says nothing of the song.
 				rank: best.rank || null,
 			},
 		};
 	});
 
-const lastfmLookup = (pick: AskedPick, recording: ResolvedRecording) =>
-	withDeadline<LastfmTrack>(async (signal) => {
-		if (!hasLastfmKey()) return { status: "off" };
-		// Last.fm keeps one page per title, so it can only be matched by name.
-		const track = await trackInfo(pick.artist, pick.title, {
-			signal,
-			accept: (answer) =>
-				matchRecords(recording, [answer], () => ({
-					isrcs: [],
-					title: answer.title,
-					artists: [answer.artist],
-					durationMs: null,
-					albums: [],
-				})) !== null,
-		});
-		return track ? { status: "ok", value: track, match: "metadata" } : unknown;
-	});
-
-const listenbrainzLookup = (mbid: string, match: EvidenceMatch) =>
-	withDeadline<number>(async (signal) => {
-		const res = await request(
-			"https://api.listenbrainz.org/1/popularity/recording",
-			signal,
-			{
-				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ recording_mbids: [mbid] }),
-			},
-		);
-		if (!res.ok) return res.status === 404 ? unknown : failed;
-		const body = (await res.json()) as { total_user_count?: number | null }[];
-		const listeners = body[0]?.total_user_count;
-		return typeof listeners === "number"
-			? { status: "ok", value: listeners, match }
-			: unknown;
-	});
+/**
+ * Listeners and tags of the matched recordings, each within its own
+ * deadline, so a slow answer to one keeps the other. The recordings are one
+ * song reissued, and the most played speaks for it.
+ */
+const listenbrainzLookup = async (
+	mbids: string[],
+	match: EvidenceMatch,
+): Promise<Answer<{ listeners: number | null; tags: string[] | null }>> => {
+	const [listeners, tags] = await Promise.all([
+		withDeadline<number>(async (signal) => {
+			const counts = [...(await recordingListeners(mbids, signal)).values()];
+			return counts.length
+				? { status: "ok", value: Math.max(...counts), match }
+				: unknown;
+		}),
+		withDeadline<string[]>(async (signal) => {
+			const found = await recordingTags(mbids, MAX_TAGS, signal);
+			return found.length ? { status: "ok", value: found, match } : unknown;
+		}),
+	]);
+	if (listeners.status !== "ok" && tags.status !== "ok")
+		return {
+			status: listeners.status === "unknown" ? tags.status : listeners.status,
+		};
+	return {
+		status: "ok",
+		match,
+		value: {
+			listeners: listeners.status === "ok" ? listeners.value : null,
+			tags: tags.status === "ok" ? tags.value : null,
+		},
+	};
+};
 
 const factFrom = <T, V, S extends EvidenceSource>(
 	answer: Answer<T>,
@@ -357,27 +356,27 @@ export async function gatherEvidence(
 	pick: AskedPick,
 	recording: ResolvedRecording,
 ): Promise<Evidence> {
-	const [mb, lyrics, deezer, lastfm] = await Promise.all([
+	const [mb, lyrics, deezer] = await Promise.all([
 		musicbrainzLookup(pick, recording),
 		lrclibLookup(pick, recording),
 		deezerLookup(pick, recording),
-		lastfmLookup(pick, recording),
 	]);
-	const [country, listeners] =
+	const [country, listenbrainz] =
 		mb.status === "ok"
 			? await Promise.all([
 					mb.value.artistMbid
 						? musicbrainzCountry(mb.value.artistMbid, mb.match)
 						: unknown,
-					listenbrainzLookup(mb.value.mbid, mb.match),
+					listenbrainzLookup(mb.value.mbids, mb.match),
 				])
 			: [unknown, unknown];
 	const answers = {
 		musicbrainz: mb,
 		lrclib: lyrics,
 		deezer,
-		lastfm,
-		listenbrainz: listeners,
+		// No longer asked, but releases before that still read its status.
+		lastfm: { status: "off" },
+		listenbrainz,
 	} satisfies Record<EvidenceSource, Answer<unknown>>;
 	return {
 		firstReleaseYear: factFrom(mb, "musicbrainz", (v) => v.firstReleaseYear),
@@ -389,21 +388,18 @@ export async function gatherEvidence(
 		tempo: factFrom(deezer, "deezer", (v) => v.bpm),
 		gain: factFrom(deezer, "deezer", (v) => v.gain),
 		version: factFrom(deezer, "deezer", (v) => v.version),
-		tags: factFrom(lastfm, "lastfm", (v) => (v.tags.length ? v.tags : null)),
-		// Last.fm counts a large general audience across a song's versions, and
-		// counted all but one of 209 eval picks where ListenBrainz, per
-		// MusicBrainz recording and leaning indie, missed 63% (#51). Deezer's
-		// rank, asked last, catches widely played songs both miss.
+		tags: factFrom(listenbrainz, "listenbrainz", (v) => v.tags),
+		// ListenBrainz's small audience plays scene staples (Brokendate, 19k)
+		// more than hits (Padam Padam, 3k); Deezer's tells them apart.
 		listeners:
-			factFrom(lastfm, "lastfm", (v) => v.listeners) ??
-			factFrom(listeners, "listenbrainz", (v) => v) ??
-			factFrom(deezer, "deezer", (v) => v.rank),
+			factFrom(deezer, "deezer", (v) => v.rank) ??
+			factFrom(listenbrainz, "listenbrainz", (v) => v.listeners),
 		sources: {
 			musicbrainz: mb.status,
 			lrclib: lyrics.status,
 			deezer: deezer.status,
-			lastfm: lastfm.status,
-			listenbrainz: listeners.status,
+			lastfm: answers.lastfm.status,
+			listenbrainz: listenbrainz.status,
 		},
 		matchedBy: Object.fromEntries(
 			Object.entries(answers).flatMap(([source, answer]) =>

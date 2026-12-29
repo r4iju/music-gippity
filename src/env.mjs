@@ -24,8 +24,6 @@ const readEnv = () =>
 			OPENAI_ORGANIZATION_ID: z.string().min(1),
 			OPENAI_KEY: z.string().min(1),
 			GEMINI_API_KEY: z.string().min(1),
-			// Optional: without it the Last.fm tag and listener lookups are off.
-			LASTFM_API_KEY: z.string().min(1).optional(),
 			// Each evidence source answers within this or counts as unknown.
 			EVIDENCE_DEADLINE_MS: z.coerce.number().int().positive().default(2500),
 			// MusicBrainz allows one request per second per client.
@@ -51,7 +49,6 @@ const readEnv = () =>
 			OPENAI_KEY: process.env.OPENAI_KEY,
 			OPENAI_ORGANIZATION_ID: process.env.OPENAI_ORGANIZATION_ID,
 			GEMINI_API_KEY: process.env.GEMINI_API_KEY,
-			LASTFM_API_KEY: process.env.LASTFM_API_KEY,
 			EVIDENCE_DEADLINE_MS: process.env.EVIDENCE_DEADLINE_MS,
 			MUSICBRAINZ_INTERVAL_MS: process.env.MUSICBRAINZ_INTERVAL_MS,
 			RUNTIME_ENV: RUNTIME_ENV,
