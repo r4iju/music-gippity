@@ -29,9 +29,9 @@ metadata, playlists, user data) into an AI model. The app's invariant:
   from open databases (MusicBrainz, ListenBrainz, Deezer, lrclib).
   They never receive Spotify titles, ids, ISRCs, artwork or the listener's
   library.
-- A recording's ISRC, title, album and duration are used only as lookup keys
-  against those open databases; only the open databases' facts reach engine
-  requests.
+- A recording's ISRC, title, album and duration are used only inside the app,
+  to match the open databases' answers to it; only the open databases' facts
+  reach engine requests.
 - Searches are restricted to the listener's market, and a recording Spotify
   marks as not playable there is never used.
 - The listener's top, saved and recent tracks are read only to mark familiar

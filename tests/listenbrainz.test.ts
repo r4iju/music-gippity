@@ -59,11 +59,13 @@ test("popular tagged tracks come one per lead artist, votes for the tag weighed 
 			["uncounted", "Nobody", 5, null],
 		]),
 	});
-	expect(await popularTagged("synthwave", 10, signal)).toEqual([
-		{ artist: "Kavinsky", title: "Song scene-hit", listeners: 20000 },
-		{ artist: "Com Truise", title: "Song staple", listeners: 4000 },
-		{ artist: "Coldplay", title: "Song stray-vote", listeners: 90000 },
-		{ artist: "Nobody", title: "Song uncounted", listeners: null },
+	const found = await popularTagged("synthwave", 10, signal);
+	expect(found[0]?.credits).toEqual(["Kavinsky", "Guest"]);
+	expect(found.map((t) => [t.artist, t.title, t.listeners])).toEqual([
+		["Kavinsky", "Song scene-hit", 20000],
+		["Com Truise", "Song staple", 4000],
+		["Coldplay", "Song stray-vote", 90000],
+		["Nobody", "Song uncounted", null],
 	]);
 });
 

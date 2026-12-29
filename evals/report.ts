@@ -372,7 +372,7 @@ export function renderReport(run: EvalRun): string {
 		TABLE_HEADER,
 		...run.records.map(summaryRow),
 		"",
-		`${distinctArtists(run.records)} Coverage columns describe whose music the run serves and never fail it: artist country counts distinct artists by MusicBrainz country, first release years spans the years MusicBrainz knows, long tail counts recordings not mainstream or of unknown popularity, and Deezer counted counts recordings only Deezer's rank counted.`,
+		`${distinctArtists(run.records)} Coverage columns describe whose music the run serves and never fail it: artist country counts distinct artists by MusicBrainz country, first release years spans the years MusicBrainz knows, long tail counts recordings not mainstream or of unknown popularity, and Deezer counted counts recordings whose popularity was read from Deezer's rank.`,
 		"",
 		`${identityLevelEvidence(run.records)} A recording has identity-level evidence when an open database's answer shares its ISRC; compare this figure between runs before and after a change to the evidence lookups.`,
 		"",

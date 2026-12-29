@@ -2319,6 +2319,20 @@ describe("playlist generation core", () => {
 				});
 			});
 
+			test("a failed chart lookup does not keep an empty scene from widening", async () => {
+				const { event } = await run({
+					...thin,
+					musicbrainzSearch: (_entity, query) =>
+						musicbrainzArtists(query.includes('"Europe"') ? KAVINSKY : []),
+					listenbrainz: () => new Response("down", { status: 500 }),
+				});
+				expect(event).toMatchObject({
+					status: "ok",
+					artists: [{ name: "Kavinsky" }],
+				});
+				expect(event).not.toHaveProperty("error");
+			});
+
 			for (const [label, change] of [
 				["drops an exclusion", { exclusions: [] } as Record<string, unknown>],
 				[
@@ -2693,8 +2707,13 @@ describe("playlist generation core", () => {
 					popularity: unknown;
 				};
 
-			test("a genre brief offers the tracks tagged with it, past the head for Adventurous", async () => {
+			test("a genre brief offers the tracks tagged with it, less the most played for Adventurous", async () => {
 				const charts = { synthwave: chart(1, 70) };
+				// The ten most played are further down than the best tagged.
+				const recordings = (mbid: string) => {
+					const n = Number(mbid.split(" ").at(-1));
+					return n > 2 && n <= 12 ? 4000 : 3999;
+				};
 				const balanced = await create(
 					{ purpose: "discover" },
 					{
@@ -2717,12 +2736,12 @@ describe("playlist generation core", () => {
 					{ purpose: "discover", creativity: "adventurous" },
 					{
 						musicbrainzSearch: noScene,
-						listenbrainz: listenbrainzApi({ charts }),
+						listenbrainz: listenbrainzApi({ charts, recordings }),
 					},
 				);
 				expect(offer(adventurous.lines).tracks.map((t) => t.title)).toEqual([
-					"Song 11",
-					"Song 12",
+					"Song 1",
+					"Song 2",
 					"Song 13",
 					"Song 14",
 					"Song 15",
@@ -2843,9 +2862,8 @@ describe("playlist generation core", () => {
 			});
 
 			test("under Room's floor each source offers its mainstream candidates first, and the rest in order", async () => {
-				const hits = [21, 22, 23].map((i) =>
-					chartMbid(`Chart ${i}`, `Song ${i}`),
-				);
+				// Adventurous drops the first ten of these; two more reach the pool.
+				const hits = chart(9, 20).map((track) => chartMbid(...track));
 				const { lines } = await create(
 					{ purpose: "room", creativity: "adventurous" },
 					{
@@ -2857,12 +2875,12 @@ describe("playlist generation core", () => {
 					},
 				);
 				expect(offer(lines).tracks.map((t) => t.title)).toEqual([
-					"Song 21",
-					"Song 22",
-					"Song 23",
-					"Song 11",
-					"Song 12",
-					"Song 13",
+					"Song 19",
+					"Song 20",
+					"Song 1",
+					"Song 2",
+					"Song 3",
+					"Song 4",
 				]);
 			});
 		});
@@ -2884,6 +2902,48 @@ describe("playlist generation core", () => {
 				tracks: [{ artist: "Ulrich" }],
 			});
 			expect(generationPrompt(fake)).not.toContain("Daft Punk - ");
+		});
+
+		test("a chart track featuring an excluded artist is never offered", async () => {
+			const { event } = await run({
+				listenbrainz: listenbrainzApi({
+					charts: {
+						synthwave: [
+							["Lead", "Duet"],
+							["Ulrich", "Sunset - Live"],
+						],
+					},
+					guests: { Duet: ["Daft Punk"] },
+				}),
+			});
+			expect(event).toMatchObject({
+				excluded: 1,
+				tracks: [{ artist: "Ulrich" }],
+			});
+			expect(JSON.stringify(event?.tracks)).not.toContain("credits");
+		});
+
+		test("a malformed ListenBrainz answer costs only the chart lookup", async () => {
+			const answer = listenbrainzApi({
+				charts: { synthwave: [["Ulrich", "Sunset - Live"]] },
+			});
+			const { lines, event } = await run({
+				listenbrainz: (asked) =>
+					asked.path === "/metadata/recording/"
+						? Response.json({
+								[asked.mbids[0] ?? ""]: {
+									recording: { name: "Sunset" },
+									artist: { artists: [{ artist_mbid: "nameless" }] },
+								},
+							})
+						: answer(asked),
+			});
+			expect(event).toMatchObject({
+				status: "ok",
+				charts: [{ status: "error" }],
+				tracks: [],
+			});
+			expect(slots(lines)).toHaveLength(2);
 		});
 
 		test("only the first chart track by an artist is offered", async () => {

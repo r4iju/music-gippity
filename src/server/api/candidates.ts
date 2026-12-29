@@ -258,21 +258,27 @@ export function takeInTurn<T>(
 	return taken;
 }
 
-/** Popular tracks ListenBrainz tags with one genre, past the first `skip`. */
+/** Popular tracks ListenBrainz tags with one genre, less the `skip` most played. */
 const chartLookup = (genre: string, skip: number) =>
-	lookup("chart", `lb-radio/tags ${tagOf(genre)}`, async () =>
-		(
-			await popularTagged(
-				tagOf(genre),
-				CHART_LIMIT + skip,
-				AbortSignal.timeout(CHART_DEADLINE_MS),
-			)
-		)
-			.slice(skip)
+	lookup("chart", `lb-radio/tags ${tagOf(genre)}`, async () => {
+		const found = await popularTagged(
+			tagOf(genre),
+			CHART_LIMIT + skip,
+			AbortSignal.timeout(CHART_DEADLINE_MS),
+		);
+		const bestKnown = new Set(
+			found
+				.filter((track) => track.listeners !== null)
+				.sort((a, b) => (b.listeners ?? 0) - (a.listeners ?? 0))
+				.slice(0, skip),
+		);
+		return found
+			.filter((track) => !bestKnown.has(track))
+			.slice(0, CHART_LIMIT)
 			.map(
-				(track): TrackCandidate => ({ ...track, source: "chart", tag: genre }),
-			),
-	);
+				(track): CreditedTrack => ({ ...track, source: "chart", tag: genre }),
+			);
+	});
 
 /** The pool holds about five candidates a track; the curator sees three. */
 const POOL_PER_TRACK = 5;
@@ -280,17 +286,19 @@ const OFFERED_PER_TRACK = 3;
 const MAX_CHART_TAGS = 3;
 const CHART_LIMIT = 50;
 /**
- * Adventurous skips the head of a genre's tracks: its best known ones are
- * those the listener has most likely heard.
+ * Adventurous skips a genre's most played tracks, those the listener has
+ * most likely heard.
  */
 const CHART_HEAD = 10;
 /** Artists ListenBrainz has not counted by then are offered as unknown. */
 const COUNT_DEADLINE_MS = 4000;
 
-type Pooled = ArtistCandidate | TrackCandidate;
+/** A track with everyone credited on it, whom the filters go by. */
+type CreditedTrack = TrackCandidate & { credits?: string[] };
+type Pooled = ArtistCandidate | CreditedTrack;
 
 const creditsOf = (item: Pooled): string[] =>
-	"name" in item ? [item.name] : [item.artist];
+	"name" in item ? [item.name] : (item.credits ?? [item.artist]);
 
 /**
  * Whether the intent rules out a candidate: one of its credited artists is
@@ -390,7 +398,7 @@ async function widen({
 	event: Omit<Widening, "pool" | "offered" | "label">;
 	label: string | null;
 	artists: ArtistCandidate[];
-	tracks: TrackCandidate[];
+	tracks: CreditedTrack[];
 }> {
 	const userPrompt = JSON.stringify({
 		task: "plan-scene",
@@ -582,12 +590,10 @@ export async function searchForCandidates({
 			: String(plan.error);
 	// Failures cost only themselves while anything else found candidates.
 	const foundAny = outcomes.some((outcome) => outcome.hits > 0);
-	const error =
-		planError ??
-		(failed.length && !foundAny
-			? `No candidate query found anything; ${failed.length} failed: ${failed[0]?.error}`
-			: null);
-	if (error && !foundAny)
+	const answered = failed.length < outcomes.length;
+	const nothingFound = `No candidate query found anything; ${failed.length} failed: ${failed[0]?.error}`;
+	// A wider search is worth a call only when some source answered.
+	if (!foundAny && (planError || (failed.length && !answered)))
 		return {
 			artists: [],
 			tracks: [],
@@ -605,7 +611,7 @@ export async function searchForCandidates({
 				artists: [],
 				tracks: [],
 				popularity: { budget: popularity, counted: 0, mainstream: 0 },
-				error,
+				error: planError ?? nothingFound,
 			},
 		};
 
@@ -728,7 +734,9 @@ export async function searchForCandidates({
 		...offeredTag,
 		...offeredWidenedTag,
 	] as ArtistCandidate[];
-	const tracks = [...offeredChart, ...offeredWidenedChart] as TrackCandidate[];
+	const tracks = (
+		[...offeredChart, ...offeredWidenedChart] as CreditedTrack[]
+	).map(({ credits: _, ...track }): TrackCandidate => track);
 	const widenedOffered = offeredWidenedTag.length + offeredWidenedChart.length;
 	const widening: Widening | null = widened && {
 		...widened.event,
@@ -737,12 +745,18 @@ export async function searchForCandidates({
 		// No chip for a round that offered nothing: nothing was widened.
 		label: widenedOffered ? widened.label : null,
 	};
+	const empty =
+		failed.length > 0 &&
+		!foundAny &&
+		!widened?.artists.length &&
+		!widened?.tracks.length;
+	const error = planError ?? (empty ? nothingFound : null);
 	return {
 		artists: offeredArtists,
 		tracks,
 		event: {
 			...base,
-			status: "ok",
+			status: empty ? "error" : "ok",
 			raw,
 			totalMs: performance.now() - started,
 			musicbrainz,

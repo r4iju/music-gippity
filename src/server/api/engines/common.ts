@@ -100,7 +100,7 @@ ${artistList(candidateArtists)}`
 	const tracks = candidateTracks.length
 		? `
 
-Popular tracks that ListenBrainz and MusicBrainz users tagged with the brief's genres; a tag can be wrong, so skip a track that does not fit:
+Popular tracks found by genre searches for this brief; a genre tag may be the artist's or simply wrong, so skip a track that does not fit:
 ${trackList(candidateTracks)}`
 		: "";
 	const any = candidateArtists.length || candidateTracks.length;

@@ -66,6 +66,7 @@ export interface ListenBrainzRequest {
 	path: string;
 	tag: string | null;
 	mbids: string[];
+	inc: unknown;
 }
 
 /** The artist and title an open database was asked about. */
@@ -245,15 +246,18 @@ export function listenbrainzApi({
 	recordings = () => undefined,
 	artists = () => undefined,
 	tags = () => [],
+	guests = {},
 }: {
 	charts?: Record<string, [artist: string, title: string][]>;
 	recordings?: (mbid: string) => number | undefined;
 	artists?: (mbid: string) => number | undefined;
 	tags?: (mbid: string) => string[];
+	/** Further credited artists by track title. */
+	guests?: Record<string, string[]>;
 }) {
 	const votes = (names: string[]) =>
 		names.map((tag, i) => ({ tag, count: names.length - i }));
-	return ({ path, tag, mbids }: ListenBrainzRequest): Response => {
+	return ({ path, tag, mbids, inc }: ListenBrainzRequest): Response => {
 		switch (path) {
 			case "/lb-radio/tags": {
 				const tracks = charts[tag ?? ""] ?? [];
@@ -289,13 +293,16 @@ export function listenbrainzApi({
 								mbid,
 								{
 									recording: { name: title },
-									artist: {
-										name: artist,
-										artists: [
-											{ artist_mbid: `artist/${artist}`, name: artist },
-										],
-									},
-									tag: { artist: [], recording: votes(tags(mbid)) },
+									...(inc === "artist" && {
+										artist: {
+											artists: [artist, ...(guests[title] ?? [])].map(
+												(name) => ({ artist_mbid: `artist/${name}`, name }),
+											),
+										},
+									}),
+									...(inc === "tag" && {
+										tag: { artist: [], recording: votes(tags(mbid)) },
+									}),
 								},
 							];
 						}),
@@ -691,6 +698,7 @@ export function installFakeFetch(
 				path: pathname.slice("/1".length),
 				tag: searchParams.get("tag"),
 				mbids: (body.recording_mbids ?? body.artist_mbids ?? []) as string[],
+				inc: body.inc,
 			});
 		throw new Error(`Unexpected fetch in test: ${url}`);
 	};

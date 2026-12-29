@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { USER_AGENT } from "./musicbrainz";
 
 const API = "https://api.listenbrainz.org/1";
@@ -33,6 +34,7 @@ export const tagOf = (genre: string): string => {
 
 async function call<T>(
 	path: string,
+	schema: z.ZodType<T>,
 	signal: AbortSignal,
 	body?: Record<string, unknown>,
 ): Promise<T> {
@@ -51,8 +53,16 @@ async function call<T>(
 	if (!res.ok) throw new Error(`ListenBrainz HTTP ${res.status}`);
 	if (!res.headers.get("content-type")?.includes("json"))
 		throw new Error("ListenBrainz did not answer with JSON");
-	return (await res.json()) as T;
+	return schema.parse(await res.json());
 }
+
+const CountsSchema = z.array(
+	z.object({
+		recording_mbid: z.string().nullish(),
+		artist_mbid: z.string().nullish(),
+		total_user_count: z.number().int().nonnegative().nullish(),
+	}),
+);
 
 /** Listeners by MBID; one ListenBrainz has not counted is left out. */
 async function listenersOf(
@@ -60,13 +70,9 @@ async function listenersOf(
 	mbids: string[],
 	signal: AbortSignal,
 ): Promise<Map<string, number>> {
-	const counts = await call<
-		{
-			recording_mbid?: string;
-			artist_mbid?: string;
-			total_user_count: number | null;
-		}[]
-	>(`/popularity/${entity}`, signal, { [`${entity}_mbids`]: mbids });
+	const counts = await call(`/popularity/${entity}`, CountsSchema, signal, {
+		[`${entity}_mbids`]: mbids,
+	});
 	return new Map(
 		counts.flatMap((count) => {
 			const mbid = count[`${entity}_mbid`];
@@ -84,33 +90,46 @@ export const recordingListeners = (mbids: string[], signal: AbortSignal) =>
 export const artistListeners = (mbids: string[], signal: AbortSignal) =>
 	listenersOf("artist", mbids, signal);
 
-interface Tag {
-	tag: string;
-	count: number;
-}
+const TagsSchema = z
+	.array(z.object({ tag: z.string(), count: z.number() }))
+	.nullish();
 
 /** Keyed by recording MBID; one ListenBrainz does not know is left out. */
-type RecordingMetadata = Record<
-	string,
-	{
-		recording?: { name?: string };
-		artist?: { artists?: { artist_mbid: string; name: string }[] };
-		tag?: { recording?: Tag[]; release_group?: Tag[] };
-	}
->;
+const MetadataSchema = z.record(
+	z.string(),
+	z.object({
+		recording: z.object({ name: z.string().nullish() }).nullish(),
+		artist: z
+			.object({
+				artists: z
+					.array(z.object({ artist_mbid: z.string(), name: z.string() }))
+					.nullish(),
+			})
+			.nullish(),
+		tag: z
+			.object({ recording: TagsSchema, release_group: TagsSchema })
+			.nullish(),
+	}),
+);
+
+const SampleSchema = z.array(
+	z.object({ recording_mbid: z.string(), tag_count: z.number() }),
+);
 
 const metadataOf = (
 	mbids: string[],
 	inc: "artist" | "tag",
 	signal: AbortSignal,
 ) =>
-	call<RecordingMetadata>("/metadata/recording/", signal, {
+	call("/metadata/recording/", MetadataSchema, signal, {
 		recording_mbids: mbids,
 		inc,
 	});
 
 export interface TaggedTrack {
+	/** The lead artist; `credits` names everyone on the recording. */
 	artist: string;
+	credits: string[];
 	title: string;
 	listeners: number | null;
 }
@@ -131,10 +150,7 @@ export async function popularTagged(
 		pop_end: `${POPULAR_PERCENT}`,
 		count: `${SAMPLE_SIZE}`,
 	});
-	const sample = await call<{ recording_mbid: string; tag_count: number }[]>(
-		`/lb-radio/tags?${params}`,
-		signal,
-	);
+	const sample = await call(`/lb-radio/tags?${params}`, SampleSchema, signal);
 	// A recording comes once for each of itself, its release and its artist
 	// that carries the tag.
 	const votes = new Map<string, number>();
@@ -157,11 +173,17 @@ export async function popularTagged(
 		.flatMap(([mbid]) => {
 			const found = metadata[mbid];
 			const title = found?.recording?.name;
-			const artist = found?.artist?.artists?.[0];
+			const credits = found?.artist?.artists ?? [];
+			const artist = credits[0];
 			if (!title || !artist || seen.has(artist.artist_mbid)) return [];
 			seen.add(artist.artist_mbid);
 			return [
-				{ artist: artist.name, title, listeners: listeners.get(mbid) ?? null },
+				{
+					artist: artist.name,
+					credits: credits.map((credit) => credit.name),
+					title,
+					listeners: listeners.get(mbid) ?? null,
+				},
 			];
 		})
 		.slice(0, limit);

@@ -16,7 +16,7 @@ export default function PrivacyPage() {
 			<header className="flex flex-col gap-2">
 				<h1 className="text-3xl font-bold">Privacy Policy</h1>
 				<p className="text-muted-foreground text-sm">
-					Last updated 11 December 2026
+					Last updated 29 December 2026
 				</p>
 				<p>
 					Music Gippity is a free personal project. This page explains, in plain
@@ -77,13 +77,15 @@ export default function PrivacyPage() {
 					<li>
 						<strong>Music databases</strong>: to find candidates, genre, scene
 						and label terms worked out from your brief are searched on
-						MusicBrainz and ListenBrainz. To check the songs the AI proposes,
-						only their artist and song names are looked up on MusicBrainz,
-						Deezer and lrclib, and the MusicBrainz ids found for them on
-						ListenBrainz, to gather facts such as release year and whether a
-						recording is instrumental. Nothing read from Spotify is sent to
-						them: no Spotify ids, recording codes (ISRC), titles or album names.
-						The app matches their answers to the Spotify recording itself.
+						MusicBrainz and ListenBrainz, and the MusicBrainz ids of what is
+						found are looked up on ListenBrainz to see how popular it is. To
+						check the songs the AI proposes, only their artist and song names
+						are looked up on MusicBrainz, Deezer and lrclib, and the MusicBrainz
+						ids found for them on ListenBrainz, to gather facts such as release
+						year and whether a recording is instrumental. Nothing read from
+						Spotify is sent to them: no Spotify ids, recording codes (ISRC),
+						titles or album names. The app matches their answers to the Spotify
+						recording itself.
 					</li>
 				</ul>
 			</Section>
