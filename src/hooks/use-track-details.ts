@@ -4,7 +4,7 @@ import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import type { SpotifyDetails, TrackDetails } from "~/lib/spotify-details";
 import { createBatcher, isLapsed } from "~/lib/track-lookup";
-import { api } from "~/trpc/react";
+import { useTRPCClient } from "~/trpc/react";
 
 // Get Several Tracks takes at most 50 ids; two requests at once fill a
 // screen quickly without bursting into Spotify's rate limit.
@@ -23,12 +23,12 @@ const CACHED = {
  * draft, a saved playlist or browser storage.
  */
 export function useTrackDetails(ids: string[], seen: ReadonlySet<string>) {
-	const utils = api.useUtils();
+	const trpcClient = useTRPCClient();
 	const queryClient = useQueryClient();
 	const [load] = useState(() =>
 		createBatcher<TrackDetails>(
 			async (batch) =>
-				(await utils.client.playlist.tracks.query({ ids: batch })).tracks,
+				(await trpcClient.playlist.tracks.query({ ids: batch })).tracks,
 			TRACK_BATCH,
 		),
 	);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useMutation } from "@tanstack/react-query";
 import {
 	ArrowLeft,
 	Loader2,
@@ -44,7 +45,7 @@ import { useTrackDetails } from "~/hooks/use-track-details";
 import { isGenerating } from "~/lib/generation-snapshot";
 import { PURPOSE } from "~/lib/purpose";
 import { cn } from "~/lib/utils";
-import { api } from "~/trpc/react";
+import { useTRPC } from "~/trpc/react";
 import { GenerationHistory } from "./generation-history";
 import { GenerationStatus } from "./generation-status";
 import { IntentChips } from "./intent-chips";
@@ -57,6 +58,7 @@ import SongPreviewSkeleton from "./song-preview-skeleton";
 
 export default function PlaylistTable() {
 	const snackbar = useSnackbar();
+	const trpc = useTRPC();
 	const {
 		playlist,
 		connection,
@@ -130,10 +132,12 @@ export default function PlaylistTable() {
 		creativity,
 	};
 
-	const { mutate: exportPlaylist, isPending: isExporting } =
-		api.playlist.exportPlaylist.useMutation();
-	const { mutate: saveForLater, isPending: isSavingForLater } =
-		api.playlist.saveForLater.useMutation();
+	const { mutate: exportPlaylist, isPending: isExporting } = useMutation(
+		trpc.playlist.exportPlaylist.mutationOptions(),
+	);
+	const { mutate: saveForLater, isPending: isSavingForLater } = useMutation(
+		trpc.playlist.saveForLater.mutationOptions(),
+	);
 
 	const handleExportClick = () => {
 		if (playlist.isExported) {

@@ -1,15 +1,24 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { httpBatchLink, loggerLink } from "@trpc/client";
-import { createTRPCReact } from "@trpc/react-query";
+import {
+	createTRPCClient,
+	httpBatchLink,
+	loggerLink,
+	routerType,
+} from "@trpc/client";
+import { createTRPCContext } from "@trpc/tanstack-react-query";
 import type React from "react";
 import { useMemo } from "react";
 
 import type { AppRouter } from "~/server/api/root";
 import { getBaseUrl, transformer } from "./shared";
 
-export const api = createTRPCReact<AppRouter>();
+const router = routerType<AppRouter>();
+
+export const { TRPCProvider, useTRPC, useTRPCClient } = createTRPCContext({
+	router,
+});
 
 type Props = {
 	children: React.ReactNode;
@@ -21,7 +30,8 @@ export function TRPCReactProvider({ children }: Props) {
 	// Create two separate clients for api and apiEdge
 	const trpcClient = useMemo(
 		() =>
-			api.createClient({
+			createTRPCClient({
+				router,
 				links: [
 					loggerLink({
 						enabled: (op) =>
@@ -40,9 +50,9 @@ export function TRPCReactProvider({ children }: Props) {
 
 	return (
 		<QueryClientProvider client={queryClient}>
-			<api.Provider client={trpcClient} queryClient={queryClient}>
+			<TRPCProvider trpcClient={trpcClient} queryClient={queryClient}>
 				{children}
-			</api.Provider>
+			</TRPCProvider>
 		</QueryClientProvider>
 	);
 }

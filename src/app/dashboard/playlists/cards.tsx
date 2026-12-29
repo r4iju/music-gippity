@@ -1,5 +1,6 @@
 "use client";
 
+import { useMutation } from "@tanstack/react-query";
 import { EllipsisVertical, Loader2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import Image from "next/image";
@@ -37,7 +38,7 @@ import { useSeenOnScreen } from "~/hooks/use-seen-on-screen";
 import { useTrackDetails } from "~/hooks/use-track-details";
 import { coverIds, fromPersistedSong } from "~/lib/persisted-song";
 import { cn } from "~/lib/utils";
-import { api } from "~/trpc/react";
+import { useTRPC } from "~/trpc/react";
 import type { RouterOutputs } from "~/trpc/shared";
 import { refresh } from "./actions";
 
@@ -52,6 +53,7 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 	const [displayedPlaylists, setDisplayedPlaylists] =
 		useState(initialPlaylists);
 	const { open } = useSnackbar();
+	const trpc = useTRPC();
 	// Only the covers of cards near the screen are looked up.
 	const { seen, watch } = useSeenOnScreen();
 	const covers = useTrackDetails(
@@ -59,20 +61,24 @@ export const CarouselCards = ({ playlists: initialPlaylists }: Props) => {
 		seen,
 	);
 
-	const { mutate: deletePlaylist } = api.playlist.deletePlaylist.useMutation({
-		onMutate: (playlist) => {
-			setDisplayedPlaylists((prev) => prev.filter((p) => p.id !== playlist.id));
-		},
-		onSuccess: () => {
-			open("Removed", "success");
-			void refresh();
-		},
-		onError: (error) => {
-			console.error("Error deleting playlist", error.message);
-			open("Something went wrong", "error");
-			setDisplayedPlaylists(initialPlaylists);
-		},
-	});
+	const { mutate: deletePlaylist } = useMutation(
+		trpc.playlist.deletePlaylist.mutationOptions({
+			onMutate: (playlist) => {
+				setDisplayedPlaylists((prev) =>
+					prev.filter((p) => p.id !== playlist.id),
+				);
+			},
+			onSuccess: () => {
+				open("Removed", "success");
+				void refresh();
+			},
+			onError: (error) => {
+				console.error("Error deleting playlist", error.message);
+				open("Something went wrong", "error");
+				setDisplayedPlaylists(initialPlaylists);
+			},
+		}),
+	);
 
 	const handleFlip = (
 		playlist: RouterOutputs["playlist"]["getPlaylists"][number],
@@ -332,6 +338,7 @@ function ActionsDropdown({
 	onExported: (spotifyPlaylistId: string) => void;
 }) {
 	const snackbar = useSnackbar();
+	const trpc = useTRPC();
 	const { setPlaylist: setCachedPlaylist } = usePlaylist();
 	const { setRecommendations } = useRecommendations();
 	const {
@@ -344,8 +351,8 @@ function ActionsDropdown({
 	} = usePromptBuilder();
 	const router = useRouter();
 
-	const { mutate: exportPlaylist, isPending: isExporting } =
-		api.playlist.exportPlaylist.useMutation({
+	const { mutate: exportPlaylist, isPending: isExporting } = useMutation(
+		trpc.playlist.exportPlaylist.mutationOptions({
 			onSuccess: (created) => {
 				onExported(created.id);
 				snackbar.open(
@@ -360,7 +367,8 @@ function ActionsDropdown({
 					"error",
 				);
 			},
-		});
+		}),
+	);
 
 	const handleDelete = () => {
 		deletePlaylist(playlist);
