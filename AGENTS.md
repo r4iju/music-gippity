@@ -15,7 +15,9 @@ servers and package scripts through `prun`, never directly on the Mac.
 
 - Install: `prun bun install --frozen-lockfile`. The runner skips install
   scripts, so `prepare` (husky) does not run; nothing else needs it.
-- Checks: `prun bun run ci`, `prun bun run typecheck`, `prun bun run test`.
+- Before opening a PR, run `prun bun run ci` (local Biome checks),
+  `prun bun run typecheck` and `heavy prun bun run test`. Report the results
+  in the PR. Delivery builds locally and uploads the prebuilt artifact after merge.
 - Build: `prun bun run build`.
 - Dev server: `prun --port 3025 bun run next:dev`, then open
   http://localhost:3025. Stop it with Ctrl-C on the `prun` process.
