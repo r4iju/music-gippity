@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { Session } from "next-auth";
@@ -23,7 +24,7 @@ import {
 } from "~/components/ui/alert-dialog";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { Card } from "~/components/ui/card";
-import { api } from "~/trpc/react";
+import { useTRPC } from "~/trpc/react";
 import type { RouterOutputs } from "~/trpc/shared";
 
 const UpdateUserSchema = z.object({
@@ -42,15 +43,18 @@ export default function AccountGeneral({ user, tokenUsage }: Props) {
 	const router = useRouter();
 
 	const snackbar = useSnackbar();
-	const { mutate: updateUser, isPending: isUpdating } =
-		api.account.updateUser.useMutation();
-	const { mutate: deleteAccount, isPending: isDeleting } =
-		api.account.deleteAccount.useMutation({
+	const trpc = useTRPC();
+	const { mutate: updateUser, isPending: isUpdating } = useMutation(
+		trpc.account.updateUser.mutationOptions(),
+	);
+	const { mutate: deleteAccount, isPending: isDeleting } = useMutation(
+		trpc.account.deleteAccount.mutationOptions({
 			onSuccess: () => signOut({ redirectTo: "/" }),
 			onError: () => {
 				snackbar.open("Could not delete your data, please try again", "error");
 			},
-		});
+		}),
+	);
 
 	const methods = useForm<FormValuesProps>({
 		resolver: zodResolver(UpdateUserSchema),
