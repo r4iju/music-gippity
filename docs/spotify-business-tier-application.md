@@ -145,11 +145,12 @@ the reference answer if a reviewer asks.
 >
 > No Spotify Content is ever sent to a model: not catalogue metadata, not
 > search results, not track ids or ISRCs, not artwork, not playlists, and not
-> the user's listening history or library. Spotify is called only after the
-> model has answered, to look the names up and to create the playlist. We do
-> not train, fine-tune or otherwise build any model, and we have an
-> automated test that fails our build if a Spotify string appears in a model
-> request. This was rebuilt specifically to meet section III.14 of the
+> the user's listening history or library. Before the model proposes songs,
+> Spotify is read only for the tracks the user already knows, which stay in
+> the app; the names are looked up and the playlist is created after the
+> model has answered. We do not train, fine-tune or otherwise build any
+> model, and we have an automated test that fails our build if a Spotify
+> string appears in a model request. This was rebuilt specifically to meet section III.14 of the
 > Developer Policy after an earlier version of the app was declined.
 
 **Scopes requested and why**

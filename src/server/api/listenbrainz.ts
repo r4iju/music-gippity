@@ -91,18 +91,23 @@ export const artistListeners = (mbids: string[], signal: AbortSignal) =>
 	listenersOf("artist", mbids, signal);
 
 const TagsSchema = z
-	.array(z.object({ tag: z.string(), count: z.number() }))
+	.array(z.object({ tag: z.string().trim().min(1), count: z.number() }))
 	.nullish();
 
 /** Keyed by recording MBID; one ListenBrainz does not know is left out. */
 const MetadataSchema = z.record(
 	z.string(),
 	z.object({
-		recording: z.object({ name: z.string().nullish() }).nullish(),
+		recording: z.object({ name: z.string().trim().nullish() }).nullish(),
 		artist: z
 			.object({
 				artists: z
-					.array(z.object({ artist_mbid: z.string(), name: z.string() }))
+					.array(
+						z.object({
+							artist_mbid: z.string(),
+							name: z.string().trim().min(1),
+						}),
+					)
 					.nullish(),
 			})
 			.nullish(),
@@ -135,9 +140,10 @@ export interface TaggedTrack {
 }
 
 /**
- * Popular tracks tagged with a genre, one per artist, first those with the
- * most votes for the tag weighed by how many people play them. Without
- * listener counts the votes alone order them.
+ * Popular tracks tagged with a genre, first those with the most votes for the
+ * tag weighed by how many people play them. Without listener counts the votes
+ * alone order them. An artist comes once for each set of artists credited, so
+ * that ruling out a guest leaves the artist's own track.
  */
 export async function popularTagged(
 	tag: string,
@@ -175,8 +181,9 @@ export async function popularTagged(
 			const title = found?.recording?.name;
 			const credits = found?.artist?.artists ?? [];
 			const artist = credits[0];
-			if (!title || !artist || seen.has(artist.artist_mbid)) return [];
-			seen.add(artist.artist_mbid);
+			const credited = credits.map((credit) => credit.artist_mbid).join();
+			if (!title || !artist || seen.has(credited)) return [];
+			seen.add(credited);
 			return [
 				{
 					artist: artist.name,

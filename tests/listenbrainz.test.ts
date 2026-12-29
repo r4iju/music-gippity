@@ -46,7 +46,7 @@ const tagged =
 						),
 		);
 
-test("popular tagged tracks come one per lead artist, votes for the tag weighed by listeners", async () => {
+test("popular tagged tracks come one per credited act, votes for the tag weighed by listeners", async () => {
 	installFakeFetch({
 		listenbrainz: tagged([
 			// A recording repeats for each of its own, its release's and its

@@ -2904,12 +2904,12 @@ describe("playlist generation core", () => {
 			expect(generationPrompt(fake)).not.toContain("Daft Punk - ");
 		});
 
-		test("a chart track featuring an excluded artist is never offered", async () => {
+		test("a chart track featuring an excluded artist gives way to its lead artist's own", async () => {
 			const { event } = await run({
 				listenbrainz: listenbrainzApi({
 					charts: {
 						synthwave: [
-							["Lead", "Duet"],
+							["Ulrich", "Duet"],
 							["Ulrich", "Sunset - Live"],
 						],
 					},
@@ -2918,7 +2918,7 @@ describe("playlist generation core", () => {
 			});
 			expect(event).toMatchObject({
 				excluded: 1,
-				tracks: [{ artist: "Ulrich" }],
+				tracks: [{ artist: "Ulrich", title: "Sunset - Live" }],
 			});
 			expect(JSON.stringify(event?.tracks)).not.toContain("credits");
 		});
@@ -2933,7 +2933,7 @@ describe("playlist generation core", () => {
 						? Response.json({
 								[asked.mbids[0] ?? ""]: {
 									recording: { name: "Sunset" },
-									artist: { artists: [{ artist_mbid: "nameless" }] },
+									artist: { artists: [{ artist_mbid: "nameless", name: " " }] },
 								},
 							})
 						: answer(asked),
